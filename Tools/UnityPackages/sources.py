@@ -122,8 +122,11 @@ def mega(command: str, *args: str) -> bytes:
     else:
         argv = ["mega-" + command, *args]
     timeout = {"get": 1800, "transfers": 4}.get(command, 120)
+    # Login can start the long-lived MEGAcmd server on Windows. An inherited pipe
+    # can keep communicate() waiting for EOF after the short-lived client exits.
+    output = subprocess.DEVNULL if command in {"login", "logout"} else subprocess.PIPE
     try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=output,
                                 stderr=subprocess.STDOUT, timeout=timeout,
                                 env={k: v for k, v in os.environ.items() if k not in {
                                     "MEGA_FOLDER_LINK", "AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI",
@@ -135,7 +138,7 @@ def mega(command: str, *args: str) -> bytes:
         raise MirrorError(f"MEGA {command} timed out or could not start") from None
     if result.returncode:
         # Never propagate subprocess arguments, output or exceptions into a hosted build log.
-        reason = mirror_reason(result.stdout)
+        reason = mirror_reason(result.stdout or b"")
         raise MirrorError(f"MEGA {command} failed ({int(result.returncode)}), {reason}")
     return result.stdout if command == "transfers" else b""
 
@@ -250,6 +253,7 @@ class Downloads:
         if self.connected:
             self.connected = False
             try:
+                print("BOOTH | closing MEGA folder session", flush=True)
                 mega("logout")
             except MirrorError:
                 if exc[0] is None:
@@ -260,8 +264,15 @@ class Downloads:
             link = os.getenv("MEGA_FOLDER_LINK", "").strip()
             if not re.fullmatch(r"https://mega\.(?:nz|io)/folder/[\w-]+#[\w-]+", link, re.ASCII):
                 raise MirrorError("Set MEGA_FOLDER_LINK to a folder link including its key, or supply --booth-dir")
-            mega("login", link)
+            print("BOOTH | opening MEGA folder session", flush=True)
+            started = time.monotonic()
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                task = worker.submit(mega, "login", link)
+                while not wait([task], timeout=_INTERVAL).done:
+                    print(f"BOOTH | waiting for MEGA login {time.monotonic() - started:.0f}s", flush=True)
+                task.result()
             self.connected = True
+            print(f"BOOTH | MEGA session ready in {time.monotonic() - started:.1f}s", flush=True)
         if transfer:
             transfer.download(source.name, folder)
         else:

@@ -205,6 +205,18 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sources.mega("get " + link)
 
+    def test_session_commands_do_not_wait_on_the_server_output_pipe(self):
+        for command in ("login", "logout"):
+            result = subprocess.CompletedProcess([], 0)
+            with patch.object(sources.subprocess, "run", return_value=result) as run:
+                sources.mega(command)
+                self.assertEqual(subprocess.DEVNULL, run.call_args.kwargs["stdout"])
+                self.assertEqual(subprocess.STDOUT, run.call_args.kwargs["stderr"])
+                self.assertEqual(120, run.call_args.kwargs["timeout"])
+                result.returncode = 12
+                with self.assertRaises(sources.MirrorError):
+                    sources.mega(command)
+
     def test_megacmd_progress_is_numeric_and_pinned_to_the_single_active_transfer(self):
         size = 4 * 1024**2
         row = b" 25.00% of      4.00 MB \r\n"

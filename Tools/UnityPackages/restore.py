@@ -84,6 +84,7 @@ def stage(project: Path, scratch: Path, sources, assets, edits, missing, downloa
         absent = sorted(required - local.keys())
         if absent:
             raise ValueError("Missing matching purchase files for " + ", ".join(absent))
+    print(f"BOOTH | staging {len(missing)} missing paths and checking local inputs", flush=True)
     if overlay.DERIVED in groups:
         overlay.stage_private(project, groups[overlay.DERIVED], scratch, downloads)
     if overlay.SFX in groups:
@@ -92,6 +93,8 @@ def stage(project: Path, scratch: Path, sources, assets, edits, missing, downloa
     planned = [(source, selected) for source, packages in sources.items()
                if (selected := [pkg for pkg in packages if pkg.key in groups])]
     total = sum(source.size for source, _ in planned)
+    if planned and local is None:
+        print(f"BOOTH | {len(planned)} archives | {total / 1024**2:.2f} MiB locked", flush=True)
     prior = 0
     for index, (source, selected) in enumerate(planned, 1):
         if local is not None:
@@ -129,6 +132,7 @@ def restore(project: Path = PROJECT, *, check=False, booth=None, cache=True, lic
     project = project.resolve()
     if licensed is not None and (not licensed.is_dir() or licensed.resolve() == project):
         raise ValueError("Expected a separate licensed project")
+    print("BOOTH | checking installed files against the lock", flush=True)
     sources, assets, edits = read_lock(project)
     missing = inspect_assets(project, assets)
     count = sum(a.package not in FOLDERS for a in assets.values())
