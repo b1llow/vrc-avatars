@@ -47,7 +47,8 @@ class ReleaseCommandTests(unittest.TestCase):
 
     def test_plan_filters_even_empty_protected_variables(self):
         for value in ("", "fixture"):
-            environment = {"PATH": "tools", "AVATAR_RELEASE_BINDINGS": value, "UNITY_CACHE_KEY": value}
+            environment = {"PATH": "tools", "AVATAR_RELEASE_BINDINGS": value, "UNITY_CACHE_KEY": value,
+                           "UAM_KEY_SECRET": value, "UAM_KEY_ID": value, "UAM_AGE_IDENTITY": value, "UAM_PROJECT": value}
             with self.subTest(empty=not value), patch.object(os, "environ", environment), \
                     patch.object(run, "resolve_editor", return_value=self.editor), \
                     patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as process:

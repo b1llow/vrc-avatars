@@ -37,6 +37,21 @@ python -B -m unittest discover -s Tools/PublicProject
 
 提交内容、暂存区、磁盘上的受管文件和脚本执行权限须一致。全新源码目录可通过 `python -B -m Tools.PublicProject.verify --sha256 $env:REVIEWED_DIGEST` 同独立审阅的清单比对。已生成新历史的检出需加 `--checkout`。模板使用固定离线产品标识，首次打开无需绑定 Unity 云项目。清单不能证明再分发授权。不要发布授权输入或以旧仓库历史创建镜像。
 
+## 用 Unity Asset Manager 同步私有输入
+
+维护者在独立的私有 Unity 云项目中存放密文。每个场景或拟合网格独立分组，其余输入按目录分组。第一次生成 age 密钥对时，将私钥直接送到受保护环境的 `UAM_AGE_IDENTITY`，本地发布端只保留公钥。不要把密钥、明文包、云项目配置或 SDK 日志放进 Git 或构建产物。云项目成员可能看见密文与文件大小。请先确认你的授权允许使用此存储。
+
+关闭 Unity。在已获授权的完整工程的 `UserSettings/UnityAssetManager.json` 中设置 `project`（数字组织 ID、斜线和项目 UUID）与 `recipient`（age 公钥）。在这份源码检出中运行以下命令，`LICENSED_PROJECT` 指向该完整工程。
+
+```powershell
+python -B -m Tools.PublicProject.uam_tools
+python -B -m Tools.PublicProject.asset_manager --sync $env:LICENSED_PROJECT
+```
+
+首次同步使用发布者自己的 Unity 浏览器登录。工具先校验所有本地文件与当前清单，只上传变化的加密分组，回读核对后冻结版本。更新输入前先审查相应的文件和归档摘要。未变更的版本不会重复上传。更换接收公钥会重新加密全部分组。旧版本和对应密钥的保留范围决定能否回退。
+
+构建机用同一安装命令准备工具，再执行 `python -B -m Tools.PublicProject.asset_manager --restore`。仅为还原进程注入下表的四项 `UAM_*` 输入。它按清单和接收公钥选择精确的冻结版本，逐组认证并检查每个文件，按原字节重建两个本地 TAR，再走相同的准备和复检流程。恢复过程不需要发布者权限。已有文件与锁不一致时会停止，请先保护自己的更改。
+
 ## CI 的信任边界
 
 推送和 PR 会并行执行两项只读检查。Linux 检查源码、语法、清单与合成输入。Windows 使用 Python 3.14 测试路径、启动器、依赖恢复和缓存认证，并在任务摘要记录实际可用 CPU、Unity 工作线程数、物理内存、提交内存和磁盘余量。两项检查均不下载私有包，不使用发布身份、Unity 许可或共享缓存。同一 PR 的更新或关闭会取消旧检查。其他开发分支也只保留各自的最新推送检查，默认分支推送互不取消。公开清单的每次变更都需要复查独立摘要。离线测试只能验证缺失文件在清单中的声明。真实 Windows 任务恢复创作输入后会重新检查原始模板、seed、补丁、VPM、UnityPackage 和本地绑定。
@@ -45,7 +60,8 @@ python -B -m unittest discover -s Tools/PublicProject
 
 | 环境输入 | 用途 |
 | --- | --- |
-| `AVATAR_COMPANION_URI`、`AVATAR_OVERLAY_URI` | 经授权的创作输入和拟合包 |
+| `UAM_PROJECT`、`UAM_KEY_ID`、`UAM_KEY_SECRET` | 专用云项目与仅有该项目 Asset Manager Consumer 权限的服务账号 |
+| `UAM_AGE_IDENTITY` | 单行 age 解密私钥，仅用于核验和还原锁定的创作输入与拟合文件 |
 | `MEGA_FOLDER_LINK` | 专用只读镜像会话 |
 | `TRITURBO_VPM_URL`、`TRITURBO_VPM_HEADER` | 私有 VPM 列表与请求头 |
 | `AVATAR_RELEASE_BINDINGS` | 本机绑定文件的等价 JSON |

@@ -88,18 +88,65 @@ jobs:
       - name: Check reviewed source before using private inputs
         if: steps.plan.outputs.targets
         run: python -B -m Tools.PublicProject.verify --checkout
-      - name: Install pinned MEGAcmd
+      # The Editor depends only on the public revision and UPM lock. Cache it before any project download.
+      - name: Identify the pinned Windows Editor cache
+        id: editor-keys
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        env:
+          UNITY_CACHE_KEY: ${{ secrets.UNITY_CACHE_KEY }}
+          EDITOR_HASH: ${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/packages-lock.json') }}
+        run: node Tools/AvatarRelease/ci_cache.mjs keys editor
+      - name: Restore encrypted Windows Editor
+        id: editor-cache
+        if: steps.editor-keys.outputs.editor
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: restore
+          kind: editor
+          key: ${{ steps.editor-keys.outputs.editor }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      - name: Install if missing and verify the pinned Windows Editor
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        id: editor
+        timeout-minutes: 35
+        run: ./Tools/AvatarRelease/ci_windows.ps1 editor
+      - name: Cache encrypted Windows Editor
+        if: steps.editor-keys.outputs.editor && steps.editor-cache.outputs.exact != 'true'
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: save
+          kind: editor
+          key: ${{ steps.editor-keys.outputs.editor }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      - name: Verify pinned Unity Cloud SDK and age
         if: steps.plan.outputs.targets
-        run: ./Tools/AvatarRelease/ci_windows.ps1 mega
+        run: python -B -m Tools.PublicProject.uam_tools
+      - name: Restore and authenticate frozen Asset Manager inputs
+        id: managed
+        if: steps.plan.outputs.targets
+        timeout-minutes: 15
+        env:
+          UAM_PROJECT: ${{ secrets.UAM_PROJECT }}
+          UAM_KEY_ID: ${{ secrets.UAM_KEY_ID }}
+          UAM_KEY_SECRET: ${{ secrets.UAM_KEY_SECRET }}
+          UAM_AGE_IDENTITY: ${{ secrets.UAM_AGE_IDENTITY }}
+        run: |
+          # The native SDK may emit signed URLs. Only forward known progress messages.
+          python -B -m Tools.PublicProject.asset_manager --restore 2>&1 | ForEach-Object {
+            if ($_ -cmatch '^(Checking frozen inputs|Downloading managed files|Rebuilding pinned archives)\.$|^Authenticated [0-9]+/[0-9]+ groups\.$|^Verified [0-9]+ managed files from a frozen revision\.$') {
+              Write-Output $_
+            }
+          }
+          if ($LASTEXITCODE) { throw 'Managed input restore failed. Check the project, consumer role, key and frozen revision.' }
       - name: Verify private authoring inputs
         if: steps.plan.outputs.targets
-        env:
-          MEGA_FOLDER_LINK: ${{ secrets.MEGA_FOLDER_LINK }}
-          AVATAR_COMPANION_URI: ${{ secrets.AVATAR_COMPANION_URI }}
         run: |
           python -B -m Tools.PublicProject.companion
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B -m Tools.PublicProject.companion --check
+      - name: Install pinned MEGAcmd
+        if: steps.plan.outputs.targets
+        run: ./Tools/AvatarRelease/ci_windows.ps1 mega
       - name: Verify locked VPM packages and patches
         id: packages
         if: steps.plan.outputs.targets
@@ -113,7 +160,6 @@ jobs:
         timeout-minutes: 60
         env:
           MEGA_FOLDER_LINK: ${{ secrets.MEGA_FOLDER_LINK }}
-          AVATAR_OVERLAY_URI: ${{ secrets.AVATAR_OVERLAY_URI }}
         run: |
           python -B -m Tools.UnityPackages.restore --no-cache
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -135,7 +181,7 @@ jobs:
             python -B -m unittest discover -b -s "Tools/$suite" *> $null
             if ($LASTEXITCODE) { throw "Private regression suite failed in $suite" }
           }
-      - name: Identify compatible Win64 caches
+      - name: Identify compatible Library and shader caches
         id: keys
         if: steps.plan.outputs.targets && !inputs.restore_only
         env:
@@ -144,29 +190,7 @@ jobs:
           SHADER_HASH: ${{ hashFiles('Assets/**/*.shader', 'Assets/**/*.hlsl', 'Assets/**/*.cginc', 'Assets/**/*.lilcontainer', 'ProjectSettings/GraphicsSettings.asset', 'ProjectSettings/QualitySettings.asset') }}
           EDITOR_HASH: ${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/packages-lock.json') }}
           DEPENDENCIES_HASH: ${{ hashFiles('Packages/*.json', 'Tools/VpmPackages/patches/**', 'Tools/VpmPackages/seed/**', 'Tools/UnityPackages/assets.tsv', 'Tools/UnityPackages/overrides.json', 'Tools/UnityPackages/vpm-sfx.json') }}
-        run: node Tools/AvatarRelease/ci_cache.mjs keys
-      - name: Restore encrypted Windows Editor
-        id: editor-cache
-        if: steps.keys.outputs.editor
-        uses: ./.github/actions/unity-cache
-        with:
-          mode: restore
-          kind: editor
-          key: ${{ steps.keys.outputs.editor }}
-          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
-      - name: Install if missing and verify the pinned Windows Editor
-        if: steps.plan.outputs.targets && !inputs.restore_only
-        id: editor
-        timeout-minutes: 35
-        run: ./Tools/AvatarRelease/ci_windows.ps1 editor
-      - name: Cache encrypted Windows Editor
-        if: steps.keys.outputs.editor && steps.editor-cache.outputs.exact != 'true'
-        uses: ./.github/actions/unity-cache
-        with:
-          mode: save
-          kind: editor
-          key: ${{ steps.keys.outputs.editor }}
-          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+        run: node Tools/AvatarRelease/ci_cache.mjs keys project
       - name: Restore encrypted Unity Library
         id: library-cache
         if: steps.keys.outputs.library
@@ -262,10 +286,11 @@ jobs:
         if: always()
         env:
           TARGETS: ${{ steps.plan.outputs.targets }}
+          MANAGED: ${{ steps.managed.outcome }}
           IMPORTS: ${{ steps.imports.outcome }}
           PACKAGES: ${{ steps.packages.outcome }}
           EDITOR: ${{ steps.editor.outcome }}
-          EDITOR_CACHE: ${{ steps.editor-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.editor && 'cold' || 'off' }}
+          EDITOR_CACHE: ${{ steps.editor-cache.outputs.hit == 'true' && 'hit' || steps.editor-keys.outputs.editor && 'cold' || 'off' }}
           LIBRARY_CACHE: ${{ steps.library-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.library && 'cold' || 'off' }}
           SHADER_CACHE: ${{ steps.shaders-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.shaders && 'cold' || 'off' }}
           LICENSE: ${{ steps.activation.outcome }}
@@ -276,7 +301,7 @@ jobs:
           if ($env:SETUP_STARTED) { "Elapsed since planning — $elapsed seconds" >> $env:GITHUB_STEP_SUMMARY }
           "Selected avatars — $env:TARGETS" >> $env:GITHUB_STEP_SUMMARY
           "Editor cache — $env:EDITOR_CACHE. Library cache — $env:LIBRARY_CACHE. Shader cache — $env:SHADER_CACHE." >> $env:GITHUB_STEP_SUMMARY
-          "VPM — $env:PACKAGES. BOOTH — $env:IMPORTS. Editor — $env:EDITOR. Activation — $env:LICENSE. Return step — $env:RETURNED. SDK batches — $env:BUILDS." >> $env:GITHUB_STEP_SUMMARY
+          "Asset Manager — $env:MANAGED. VPM — $env:PACKAGES. BOOTH — $env:IMPORTS. Editor — $env:EDITOR. Activation — $env:LICENSE. Return step — $env:RETURNED. SDK batches — $env:BUILDS." >> $env:GITHUB_STEP_SUMMARY
           if ($env:LICENSE -eq 'success') {
             $times = @(Get-ChildItem -Path 'Builds/AvatarBuildTests/*/results.json' -ErrorAction SilentlyContinue |
               ForEach-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).targets } |

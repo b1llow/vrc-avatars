@@ -193,6 +193,25 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-HTTPS"):
             sources.HttpsOnly().redirect_request(None, None, 302, "", {}, "http://example.org/a")
 
+    def test_mirror_errors_keep_only_the_operation_code_and_category(self):
+        link = "https://mega.nz/folder/" + "abc#hidden"
+        native = subprocess.CompletedProcess([], 7, stdout=b"not found: sensitive file " + link.encode())
+        with patch("os.environ", {**sources.os.environ, "MEGA_FOLDER_LINK": link}), \
+                patch.object(sources.subprocess, "run", return_value=native) as call, \
+                self.assertRaises(sources.MirrorError) as failure:
+            sources.mega("get", "sensitive file")
+        self.assertEqual("MEGA get failed (7), missing remote entry", str(failure.exception))
+        self.assertNotIn("MEGA_FOLDER_LINK", call.call_args.kwargs["env"])
+        with self.assertRaises(ValueError):
+            sources.mega("get " + link)
+
+    def test_logout_failure_cannot_hide_a_transfer_failure(self):
+        with patch.object(sources, "mega", side_effect=sources.MirrorError("logout failed")), \
+                self.assertRaisesRegex(sources.MirrorError, "transfer quota"):
+            with sources.Downloads(None) as downloads:
+                downloads.connected = True
+                raise sources.MirrorError("transfer quota")
+
     def test_mega_secret_is_scoped_and_bad_download_is_discarded(self):
         self.source["uri"] = "mega://booth/test.tar.gz"
         self.write_source()
