@@ -21,6 +21,43 @@ function Assert-UnitySignature([string] $Path) {
     }
 }
 
+function Test-OpenRLRuntime {
+    # Unity.dll loads OpenRL.dll, which imports the x64 Visual C++ 2010 SP1 runtime.
+    foreach ($name in @('msvcp100.dll','msvcr100.dll')) {
+        $file = Join-Path ([Environment]::SystemDirectory) $name
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+        if ((Get-Item -LiteralPath $file).VersionInfo.FileVersionRaw -lt [version]'10.0.40219.325') { return $false }
+    }
+    return $true
+}
+
+function Install-OpenRLRuntime {
+    # Restoring Editor/ does not repeat the installer's system-wide prerequisites.
+    if (Test-OpenRLRuntime) {
+        Write-Output 'Verified existing Visual C++ 2010 SP1 x64 runtime for OpenRL'
+        return
+    }
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+        $env:RUNNER_OS -ne 'Windows' -or !$env:RUNNER_TEMP -or ![Environment]::Is64BitProcess) {
+        throw 'Missing VC++ 2010 SP1 x64 runtime. Automatic installation is limited to disposable Windows runners.'
+    }
+    Write-Output 'Missing Visual C++ 2010 SP1 x64 runtime for OpenRL. Installing the pinned Microsoft package.'
+    # Microsoft.VCRedist.2010.x64 10.0.40219, MFC security update, Microsoft Download Center 26999.
+    $package = [guid]::ParseExact('165255E710144D0AB094B6A430A6BFFC', 'N').ToString('D').ToUpperInvariant()
+    $url = "https://download.microsoft.com/download/1/6/5/$package/vcredist_x64.exe"
+    $installer = Join-Path $env:RUNNER_TEMP 'OpenRL-vcredist_x64.exe'
+    Get-PinnedTool $url $installer 'f3b7a76d84d23f91957aa18456a14b4e90609e4ce8194c5653384ed38dada6f3'
+    $signature = Get-AuthenticodeSignature -LiteralPath $installer
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') {
+        throw 'Invalid Microsoft VC++ runtime signature'
+    }
+    $setup = Start-Process -FilePath $installer -ArgumentList '/quiet','/norestart' -WindowStyle Hidden -Wait -PassThru
+    if ($setup.ExitCode -notin @(0, 3010) -or !(Test-OpenRLRuntime)) {
+        throw "Could not verify the Visual C++ 2010 SP1 x64 runtime after setup ($($setup.ExitCode))"
+    }
+    Write-Output 'Verified Visual C++ 2010 SP1 x64 runtime for OpenRL after installation'
+}
+
 function Install-Editor {
     $project = Get-Content -LiteralPath 'ProjectSettings/ProjectVersion.txt' -Raw
     if ($project -notmatch 'm_EditorVersionWithRevision: (\d+\.\d+\.\d+[fp]\d+) \(([a-f0-9]{12})\)') {
@@ -46,6 +83,12 @@ function Install-Editor {
     Assert-UnitySignature $exe
     $actual = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
     if ($actual -ne "${version}_$revision") { throw "Unexpected Unity Editor version $actual" }
+    foreach ($library in @('Unity.dll','OpenRL.dll','OpenRL_pthread.dll')) {
+        if (!(Test-Path -LiteralPath (Join-Path $destination "Editor/$library") -PathType Leaf)) {
+            throw "Missing Editor dependency $library"
+        }
+    }
+    Install-OpenRLRuntime
     Write-Output "Verified Windows Editor $actual"
     Get-PSDrive -PSProvider FileSystem | Select-Object Name,Free
     "UNITY_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
