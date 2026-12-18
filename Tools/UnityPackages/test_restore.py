@@ -205,6 +205,64 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sources.mega("get " + link)
 
+    def test_megacmd_progress_is_numeric_and_pinned_to_the_single_active_transfer(self):
+        size = 4 * 1024**2
+        row = b" 25.00% of      4.00 MB \r\n"
+        self.assertEqual(size // 4, sources.transferred(b"PROGRESS\r\n" + row, size))
+        self.assertEqual(size // 4, sources.transferred(b"25,00% of 4,00MB", size))
+        self.assertEqual(size // 4, sources.transferred(b"1   1.00 MB   4.00 MB   25.00%   0   0 B   0 B   0.00%", size))
+        for output in (b"no transfers", b"private filename 25.00% of 4.00 MB", row + row,
+                       b"50% of 2 MB", b"110% of 4 MB", b"2 1.00 MB 4.00 MB 25.00% 0 0 B 0 B 0.00%"):
+            self.assertIsNone(sources.transferred(output, size))
+        with self.assertRaises(ValueError):
+            sources.mega("transfers", "-c", "-a")
+
+    def test_rates_distinguish_a_slow_download_a_stall_and_unknown_counters(self):
+        output = io.StringIO()
+        with patch.object(sources.time, "monotonic", side_effect=[0, 15, 30, 45, 60]), \
+                patch("sys.stdout", output):
+            meter = sources.Transfer(6000 * 1024, 2, 3, 6000 * 1024, 18000 * 1024)
+            meter.report(1500 * 1024)
+            meter.report(2250 * 1024)
+            meter.report(2250 * 1024)
+            meter.report(None)
+        first, slow, stalled, unknown = output.getvalue().splitlines()
+        self.assertIn("BOOTH 2/3", first)
+        self.assertIn("100.0 KiB/s", first)
+        self.assertIn("ETA 00:00:45", first)
+        self.assertIn("total 41.67%", first)
+        self.assertIn("50.0 KiB/s | avg 75.0 KiB/s", slow)
+        self.assertIn("no change 15s", stalled)
+        self.assertIn("speed and ETA unknown", unknown)
+
+    def test_blocking_get_emits_progress_without_forwarding_native_text(self):
+        from threading import Event
+
+        done = Event()
+        output = io.StringIO()
+        polls = []
+
+        def native(command, *args):
+            if command == "get":
+                if not done.wait(3):
+                    raise AssertionError("progress was never sampled")
+                return b"hidden output"
+            self.assertEqual(command, "transfers")
+            polls.append(args)
+            if len(polls) == 1:
+                raise sources.MirrorError("hidden diagnostics")
+            if len(polls) == 2:
+                return b"hidden diagnostic\n 25.00% of 4.00 MB\n"
+            done.set()
+            return b""
+
+        with patch.object(sources, "mega", side_effect=native), patch.object(sources, "_INTERVAL", 0.01), \
+                patch("sys.stdout", output):
+            sources.Transfer(4 * 1024**2, 1, 1, 0, 4 * 1024**2).download("hidden path", self.root)
+        self.assertIn("25.00%", output.getvalue())
+        self.assertIn("checking size and SHA-256", output.getvalue())
+        self.assertNotIn("hidden", output.getvalue())
+
     def test_logout_failure_cannot_hide_a_transfer_failure(self):
         with patch.object(sources, "mega", side_effect=sources.MirrorError("logout failed")), \
                 self.assertRaisesRegex(sources.MirrorError, "transfer quota"):

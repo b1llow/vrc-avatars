@@ -12,7 +12,7 @@ import zipfile
 
 from Tools.UnityPackages import archives, overlay, purchases
 from Tools.UnityPackages.lock import FOLDERS, apply_edits, read_lock
-from Tools.UnityPackages.sources import Downloads, MirrorError, sha256
+from Tools.UnityPackages.sources import Downloads, MirrorError, Transfer, sha256
 from Tools.VpmPackages.restore import editor_open
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -89,18 +89,22 @@ def stage(project: Path, scratch: Path, sources, assets, edits, missing, downloa
     if overlay.SFX in groups:
         overlay.stage_sfx(project, groups[overlay.SFX], scratch)
 
-    for source, packages in sources.items():
-        selected = [pkg for pkg in packages if pkg.key in groups]
-        if not selected:
-            continue
+    planned = [(source, selected) for source, packages in sources.items()
+               if (selected := [pkg for pkg in packages if pkg.key in groups])]
+    total = sum(source.size for source, _ in planned)
+    prior = 0
+    for index, (source, selected) in enumerate(planned, 1):
         if local is not None:
             for pkg in selected:
                 print(f"Restoring {pkg.key} from a verified local purchase", flush=True)
                 with local[pkg.key].open(pkg) as original:
                     archives.unpack(original, groups[pkg.key], scratch)
             continue
-        print(f"Restoring {', '.join(p.key for p in selected)} ({source.size:,} bytes)", flush=True)
-        with downloads.fetch(source) as outer:
+        transfer = Transfer(source.size, index, len(planned), prior, total)
+        with downloads.fetch(source, transfer=transfer) as outer:
+            prior += source.size
+            print(f"{transfer.label} | SHA-256 verified | {prior / 1024**2:.2f}/{total / 1024**2:.2f} MiB "
+                  f"({100 * prior / total:.2f}%) | extracting", flush=True)
             for pkg in selected:
                 with archives.package(outer, source.name, pkg.members, pkg.sha256) as original:
                     archives.unpack(original, groups[pkg.key], scratch)

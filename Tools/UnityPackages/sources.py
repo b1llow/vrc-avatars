@@ -1,8 +1,10 @@
 """Fetch an immutable dependency without putting MEGA credentials in the lock or logs."""
 
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
+import math
 import ntpath
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 
@@ -106,8 +109,11 @@ def mirror_reason(message):
     return "unclassified client failure"
 
 
-def mega(command: str, *args: str) -> None:
-    if command not in {"login", "get", "logout"}:
+def mega(command: str, *args: str) -> bytes:
+    if command == "transfers":
+        if args not in {("--only-downloads", "--output-cols=PROGRESS"), ("--summary",)}:
+            raise ValueError("Expected a read-only progress query")
+    elif command not in {"login", "get", "logout"}:
         raise ValueError("Unsupported MEGA operation")
     # Invoke the native client directly. Windows' .bat wrappers can reinterpret file names.
     if os.name == "nt":
@@ -115,9 +121,10 @@ def mega(command: str, *args: str) -> None:
         argv = [program, command, *args]
     else:
         argv = ["mega-" + command, *args]
+    timeout = {"get": 1800, "transfers": 4}.get(command, 120)
     try:
         result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, timeout=1800 if command == "get" else 120,
+                                stderr=subprocess.STDOUT, timeout=timeout,
                                 env={k: v for k, v in os.environ.items() if k not in {
                                     "MEGA_FOLDER_LINK", "AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI",
                                     "AVATAR_RELEASE_BINDINGS", "TRITURBO_VPM_HEADER", "TRITURBO_VPM_URL",
@@ -130,6 +137,104 @@ def mega(command: str, *args: str) -> None:
         # Never propagate subprocess arguments, output or exceptions into a hosted build log.
         reason = mirror_reason(result.stdout)
         raise MirrorError(f"MEGA {command} failed ({int(result.returncode)}), {reason}")
+    return result.stdout if command == "transfers" else b""
+
+
+# MEGAcmd preallocates some files. Use its transfer counters, never the on-disk length.
+_SIZE = rb"(\d{1,12}(?:[.,]\d{1,3})?)\s*([KMGT]?i?B)?"
+_PROGRESS = re.compile(rb"(\d{1,3}(?:[.,]\d{1,3})?)%\s+of\s+" + _SIZE, re.I)
+_SUMMARY = re.compile(rb"1\s+" + _SIZE + rb"\s+" + _SIZE + rb"\s+(\d{1,3}(?:[.,]\d{1,3})?)%\s+.*", re.I)
+_INTERVAL = 15
+
+
+def transferred(output: bytes, size: int) -> int | None:
+    # Accept one download matching this lock. Reject ambiguous concurrent transfers.
+    rows = [m for line in output.splitlines() if (m := _PROGRESS.fullmatch(line.strip()))]
+    if not rows:
+        summaries = [m for line in output.splitlines() if (m := _SUMMARY.fullmatch(line.strip()))]
+        if len(summaries) != 1:
+            return None
+        _, _, amount, unit, percent = summaries[0].groups()
+    elif len(rows) == 1:
+        percent, amount, unit = rows[0].groups()
+    else:
+        return None
+    unit = (unit or b"B").upper().replace(b"I", b"")
+    scale = 1024 ** (b"B", b"KB", b"MB", b"GB", b"TB").index(unit)
+    displayed = float(amount.replace(b",", b".")) * scale
+    value = float(percent.replace(b",", b"."))
+    if abs(displayed - size) > max(1, scale * 0.0051) or value > 100:
+        return None
+    return round(size * value / 100)
+
+
+def rate(value):
+    return f"{value / 1024:.1f} KiB/s" if value < 1024**2 else f"{value / 1024**2:.2f} MiB/s"
+
+
+def eta(remaining, speed):
+    if speed <= 0:
+        return "unknown"
+    minutes, seconds = divmod(math.ceil(remaining / speed), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+class Transfer:
+    """Only emit counters, using an independent clock for each blocking get."""
+
+    def __init__(self, size, number, count, prior, total):
+        self.size = size
+        self.label = f"BOOTH {number}/{count}"
+        self.prior = prior
+        self.total = total
+        self.amount = 0
+        self.started = self.last = self.changed = time.monotonic()
+
+    def report(self, amount):
+        now = time.monotonic()
+        elapsed = max(now - self.started, 0.001)
+        if amount is None:
+            print(f"{self.label} | {elapsed:.0f}s elapsed | MEGA counters unavailable | speed and ETA unknown",
+                  flush=True)
+            return
+        if amount < self.amount:
+            self.amount = 0
+            self.last = self.started = now
+            print(f"{self.label} | MEGA counter restarted | waiting for speed sample", flush=True)
+            self.changed = now
+            return
+        speed = (amount - self.amount) / max(now - self.last, 0.001)
+        if amount > self.amount:
+            self.changed = now
+        self.last, self.amount = now, amount
+        status = f"no change {now - self.changed:.0f}s" if speed == 0 else f"ETA {eta(self.size - amount, speed)}"
+        print(f"{self.label} | MEGA {amount / 1024**2:.2f}/{self.size / 1024**2:.2f} MiB "
+              f"({100 * amount / self.size:.2f}%) | {rate(speed)} | avg {rate(amount / elapsed)} | {status} "
+              f"| total {100 * (self.prior + amount) / self.total:.2f}%", flush=True)
+
+    def download(self, name, folder):
+        print(f"{self.label} | MEGA starting {self.size / 1024**2:.2f} MiB", flush=True)
+        self.started = self.last = self.changed = time.monotonic()
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            task = worker.submit(mega, "get", "/" + name, str(folder))
+            while not wait([task], timeout=_INTERVAL).done:
+                try:
+                    data = mega("transfers", "--only-downloads", "--output-cols=PROGRESS")
+                    amount = transferred(data, self.size)
+                except MirrorError:
+                    amount = None
+                if amount is None and not task.done():
+                    try:
+                        amount = transferred(mega("transfers", "--summary"), self.size)
+                    except MirrorError:
+                        pass
+                if not task.done():
+                    self.report(amount)
+            task.result()
+        elapsed = max(time.monotonic() - self.started, 0.001)
+        print(f"{self.label} | MEGA get finished in {elapsed:.1f}s | avg {rate(self.size / elapsed)} "
+              "| checking size and SHA-256", flush=True)
 
 
 class Downloads:
@@ -150,14 +255,17 @@ class Downloads:
                 if exc[0] is None:
                     raise
 
-    def mega_get(self, source: Source, folder: Path) -> Path:
+    def mega_get(self, source: Source, folder: Path, transfer: Transfer | None) -> Path:
         if not self.connected:
             link = os.getenv("MEGA_FOLDER_LINK", "").strip()
             if not re.fullmatch(r"https://mega\.(?:nz|io)/folder/[\w-]+#[\w-]+", link, re.ASCII):
                 raise MirrorError("Set MEGA_FOLDER_LINK to a folder link including its key, or supply --booth-dir")
             mega("login", link)
             self.connected = True
-        mega("get", "/" + source.name, str(folder))
+        if transfer:
+            transfer.download(source.name, folder)
+        else:
+            mega("get", "/" + source.name, str(folder))
         return folder / Path(source.name).name
 
     def local(self, source: Source) -> Path | None:
@@ -177,7 +285,7 @@ class Downloads:
         return path
 
     @contextmanager
-    def fetch(self, source: Source):
+    def fetch(self, source: Source, *, transfer=None):
         path = self.local(source)
         if path is not None:
             yield path
@@ -198,7 +306,7 @@ class Downloads:
                 path = folder / "download"
                 https_get(source, path)
             else:
-                path = self.mega_get(source, folder)
+                path = self.mega_get(source, folder, transfer)
             try:
                 source.verify(path)
             except ValueError:
