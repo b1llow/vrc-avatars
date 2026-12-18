@@ -113,6 +113,10 @@ def mega(command: str, *args: str) -> bytes:
     if command == "transfers":
         if args not in {("--only-downloads", "--output-cols=PROGRESS"), ("--summary",)}:
             raise ValueError("Expected a read-only progress query")
+    elif command == "find":
+        if (len(args) != 3 or args[:2] != ("--type=f", "--print-only-handles")
+                or not re.fullmatch(r"--pattern=(?:[0-9]{5,12})?\*(?:\.tar\.zst)?", args[2])):
+            raise ValueError("Expected a read-only BOOTH archive query")
     elif command not in {"login", "get", "logout"}:
         raise ValueError("Unsupported MEGA operation")
     # Invoke the native client directly. Windows' .bat wrappers can reinterpret file names.
@@ -140,10 +144,39 @@ def mega(command: str, *args: str) -> bytes:
         # Never propagate subprocess arguments, output or exceptions into a hosted build log.
         reason = mirror_reason(result.stdout or b"")
         raise MirrorError(f"MEGA {command} failed ({int(result.returncode)}), {reason}")
-    return result.stdout if command == "transfers" else b""
+    return result.stdout if command in {"transfers", "find"} else b""
 
 
-# MEGAcmd preallocates some files. Use its transfer counters, never the on-disk length.
+def handles(pattern):
+    # No listing, path or handle is forwarded to CI. The logged-in folder bounds the search.
+    try:
+        data = mega("find", "--type=f", "--print-only-handles", "--pattern=" + pattern)
+    except MirrorError:
+        return []
+    return [line.strip().decode("ascii") for line in data.splitlines()
+            if re.fullmatch(rb"H:[A-Za-z0-9_-]{8}", line.strip())]
+
+
+def remote_archive(name):
+    # MEGAcmd may resolve a Unicode path differently on a Windows runner. Resolve only
+    # a unique product archive. Its exact byte length and SHA-256 remain mandatory.
+    product = re.fullmatch(r"([0-9]{5,12}) - [^/]+\.tar\.zst", name)
+    if not product:
+        return "/" + name
+    matches = handles(product[1] + "*.tar.zst")
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise MirrorError("Multiple remote archives for a single BOOTH product")
+    archives = len(handles("*.tar.zst"))
+    related = len(handles(product[1] + "*"))
+    print(f"BOOTH | no unique product archive | visible archives {archives} | product files {related}",
+          flush=True)
+    # An older client may not support handle output. Try the exact original path only.
+    return "/" + name
+
+
+# Use MEGAcmd's counters because a preallocated file length can overstate progress.
 _SIZE = rb"(\d{1,12}(?:[.,]\d{1,3})?)\s*([KMGT]?i?B)?"
 _PROGRESS = re.compile(rb"(\d{1,3}(?:[.,]\d{1,3})?)%\s+of\s+" + _SIZE, re.I)
 _SUMMARY = re.compile(rb"1\s+" + _SIZE + rb"\s+" + _SIZE + rb"\s+(\d{1,3}(?:[.,]\d{1,3})?)%\s+.*", re.I)
@@ -216,11 +249,11 @@ class Transfer:
               f"({100 * amount / self.size:.2f}%) | {rate(speed)} | avg {rate(amount / elapsed)} | {status} "
               f"| total {100 * (self.prior + amount) / self.total:.2f}%", flush=True)
 
-    def download(self, name, folder):
+    def download(self, remote, folder):
         print(f"{self.label} | MEGA starting {self.size / 1024**2:.2f} MiB", flush=True)
         self.started = self.last = self.changed = time.monotonic()
         with ThreadPoolExecutor(max_workers=1) as worker:
-            task = worker.submit(mega, "get", "/" + name, str(folder))
+            task = worker.submit(mega, "get", remote, str(folder))
             while not wait([task], timeout=_INTERVAL).done:
                 try:
                     data = mega("transfers", "--only-downloads", "--output-cols=PROGRESS")
@@ -273,11 +306,16 @@ class Downloads:
                 task.result()
             self.connected = True
             print(f"BOOTH | MEGA session ready in {time.monotonic() - started:.1f}s", flush=True)
+        remote = remote_archive(source.name)
         if transfer:
-            transfer.download(source.name, folder)
+            transfer.download(remote, folder)
         else:
-            mega("get", "/" + source.name, str(folder))
-        return folder / Path(source.name).name
+            mega("get", remote, str(folder))
+        # A handle may return a different local spelling. Resolve only inside the empty scratch directory.
+        files = list(folder.iterdir())
+        if len(files) != 1 or files[0].is_symlink() or files[0].is_junction() or not files[0].is_file():
+            raise MirrorError("MEGA did not return one regular archive")
+        return files[0]
 
     def local(self, source: Source) -> Path | None:
         """Verify an explicit local input without starting a download or inspecting credentials."""

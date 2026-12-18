@@ -205,6 +205,42 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sources.mega("get " + link)
 
+    def test_nested_unicode_mirror_uses_only_a_unique_handle_and_checks_content(self):
+        data = b"fixture"
+        source = sources.Source("mega://booth/123456%20-%20Model.tar.zst", digest(data), len(data))
+        output = io.StringIO()
+
+        def native(command, *args):
+            if command == "find":
+                self.assertEqual(args, ("--type=f", "--print-only-handles", "--pattern=123456*.tar.zst"))
+                return b"private native output\nH:ab_c-123\r\n"
+            if command == "get":
+                self.assertEqual(args[0], "H:ab_c-123")
+                (Path(args[1]) / "alternate spelling.tar.zst").write_bytes(data)
+            return b""
+
+        with patch.object(sources, "mega", side_effect=native), patch("sys.stdout", output):
+            with sources.Downloads(None) as downloads:
+                downloads.connected = True
+                with downloads.fetch(source) as saved:
+                    self.assertEqual(data, saved.read_bytes())
+                data = b"changed"
+                with self.assertRaisesRegex(sources.MirrorError, "SHA-256"):
+                    with downloads.fetch(source):
+                        self.fail("accepted changed data")
+        self.assertNotIn("ab_c-123", output.getvalue())
+        self.assertNotIn("private native", output.getvalue())
+
+    def test_mirror_search_fails_closed_for_ambiguous_product_and_unknown_flags(self):
+        name = "123456 - Model.tar.zst"
+        with patch.object(sources, "mega", return_value=b"H:abcd1234\nH:abcd5678\n"):
+            with self.assertRaises(sources.MirrorError):
+                sources.remote_archive(name)
+        with self.assertRaises(ValueError):
+            sources.mega("find", "--type=f", "--print-only-handles", "--pattern=*.txt")
+        with patch.object(sources, "mega", return_value=b"no result"):
+            self.assertEqual("/" + name, sources.remote_archive(name))
+
     def test_session_commands_do_not_wait_on_the_server_output_pipe(self):
         for command in ("login", "logout"):
             result = subprocess.CompletedProcess([], 0)
