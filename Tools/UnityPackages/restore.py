@@ -12,7 +12,7 @@ import zipfile
 
 from Tools.UnityPackages import archives, overlay, purchases
 from Tools.UnityPackages.lock import FOLDERS, apply_edits, read_lock
-from Tools.UnityPackages.sources import Downloads, sha256
+from Tools.UnityPackages.sources import Downloads, MirrorError, sha256
 from Tools.VpmPackages.restore import editor_open
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -170,7 +170,7 @@ def main(argv=None):
                 licensed=args.licensed_project, purchase_dir=args.purchases_dir)
     except (ValueError, OSError, tarfile.TarError, zipfile.BadZipFile, KeyError, TypeError) as exc:
         private = os.getenv("GITHUB_ACTIONS") or os.getenv("UCB_BUILD_NUMBER") or os.getenv("AVATAR_OVERLAY_URI")
-        detail = type(exc).__name__ if private else str(exc)
+        detail = type(exc).__name__ if private and not isinstance(exc, MirrorError) else str(exc)
         print(f"UnityPackage restore failed: {detail}", file=sys.stderr)
         return 1
     return 0

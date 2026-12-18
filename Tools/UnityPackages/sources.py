@@ -85,7 +85,30 @@ def https_get(source: Source, path: Path) -> None:
             dst.write(chunk)
 
 
+class MirrorError(ValueError):
+    """A fixed diagnostic without remote paths, links or native output."""
+
+
+def mirror_reason(message):
+    for marker, reason in (
+        (rb"over.?quota|quota exceeded|bandwidth limit|transfer limit", "transfer quota"),
+        (rb"not logged|login required|not signed", "missing session"),
+        (rb"already logged|already signed", "existing session"),
+        (rb"invalid key|decryption key|invalid link|invalid folder|key error", "invalid folder access"),
+        (rb"permission|denied|forbidden|access error|blocked", "access denied"),
+        (rb"not found|could not find|no such|does not exist|couldn.t find", "missing remote entry"),
+        (rb"running server|mega.?cmd.?server|daemon", "client service"),
+        (rb"try again|timed out|connection|temporar|network|unavailable", "network or service"),
+        (rb"disk full|not enough space", "disk space"),
+    ):
+        if re.search(marker, message, re.I):
+            return reason
+    return "unclassified client failure"
+
+
 def mega(command: str, *args: str) -> None:
+    if command not in {"login", "get", "logout"}:
+        raise ValueError("Unsupported MEGA operation")
     # Invoke the native client directly. Windows' .bat wrappers can reinterpret file names.
     if os.name == "nt":
         program = shutil.which("MEGAclient.exe") or str(Path(os.environ["LOCALAPPDATA"]) / "MEGAcmd/MEGAclient.exe")
@@ -93,18 +116,20 @@ def mega(command: str, *args: str) -> None:
     else:
         argv = ["mega-" + command, *args]
     try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, timeout=1800 if command == "get" else 120,
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=1800 if command == "get" else 120,
                                 env={k: v for k, v in os.environ.items() if k not in {
                                     "MEGA_FOLDER_LINK", "AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI",
                                     "AVATAR_RELEASE_BINDINGS", "TRITURBO_VPM_HEADER", "TRITURBO_VPM_URL",
                                     "UAM_PROJECT", "UAM_KEY_ID", "UAM_KEY_SECRET", "UAM_AGE_IDENTITY"}})
     except FileNotFoundError:
-        raise ValueError("Install MEGAcmd or use --booth-dir for a local mirror") from None
+        raise MirrorError("Install MEGAcmd or use --booth-dir for a local mirror") from None
     except (subprocess.TimeoutExpired, OSError):
-        raise ValueError(f"MEGA {command} timed out or could not start") from None
+        raise MirrorError(f"MEGA {command} timed out or could not start") from None
     if result.returncode:
-        raise ValueError(f"MEGA {command} failed ({result.returncode}). Check the folder link, session and transfer quota.")
+        # Never propagate subprocess arguments, output or exceptions into a hosted build log.
+        reason = mirror_reason(result.stdout)
+        raise MirrorError(f"MEGA {command} failed ({int(result.returncode)}), {reason}")
 
 
 class Downloads:
@@ -119,13 +144,17 @@ class Downloads:
     def __exit__(self, *exc):
         if self.connected:
             self.connected = False
-            mega("logout")
+            try:
+                mega("logout")
+            except MirrorError:
+                if exc[0] is None:
+                    raise
 
     def mega_get(self, source: Source, folder: Path) -> Path:
         if not self.connected:
             link = os.getenv("MEGA_FOLDER_LINK", "").strip()
             if not re.fullmatch(r"https://mega\.(?:nz|io)/folder/[\w-]+#[\w-]+", link, re.ASCII):
-                raise ValueError("Set MEGA_FOLDER_LINK to a folder link including its key, or supply --booth-dir")
+                raise MirrorError("Set MEGA_FOLDER_LINK to a folder link including its key, or supply --booth-dir")
             mega("login", link)
             self.connected = True
         mega("get", "/" + source.name, str(folder))
@@ -170,7 +199,12 @@ class Downloads:
                 https_get(source, path)
             else:
                 path = self.mega_get(source, folder)
-            source.verify(path)
+            try:
+                source.verify(path)
+            except ValueError:
+                if uri.scheme != "mega":
+                    raise
+                raise MirrorError("MEGA transfer did not match the pinned size or SHA-256") from None
             if cached:
                 path.replace(cached)
                 path = cached

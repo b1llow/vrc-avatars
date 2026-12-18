@@ -96,11 +96,16 @@ async function main() {
     if (command === 'keys') {
         const id = createHash('sha256').update(key).digest('hex').slice(0, 16);
         const version = process.env.EDITOR_HASH, dependencies = process.env.DEPENDENCIES_HASH;
-        if (!version || !dependencies || !process.env.SHADER_HASH) throw new Error('Missing cache inputs');
+        if (!version) throw new Error('Missing Editor version');
         const repository = process.env.GITHUB_REPOSITORY_ID || 'local';
         const scope = createHash('sha256').update(repository).digest('hex').slice(0, 16);
         const prefix = 'win64-v1-' + scope + '-' + id + '-' + version;
-        await output('editor', 'editor-' + prefix);
+        if (kind === 'editor') {
+            await output('editor', 'editor-' + prefix);
+            return;
+        }
+        if (!dependencies || !process.env.SHADER_HASH) throw new Error('Missing project cache inputs');
+        if (kind !== 'project') await output('editor', 'editor-' + prefix);
         await output('library', 'library-' + prefix + '-' + dependencies);
         // A successful run for another selection can seed this one. Unity validates the variants.
         const shaders = 'shaders-' + prefix + '-' + dependencies + '-' + process.env.SHADER_HASH + '-';

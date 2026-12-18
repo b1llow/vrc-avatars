@@ -48,6 +48,17 @@ test('Editor revision and key rotation invalidate both caches, lock changes only
     assert.deepEqual(run('keys', 'library', { UNITY_CACHE_KEY: '' }), {});
 });
 
+test('Editor keys need no downloaded project files and stay compatible with project keys', t => {
+    const { run } = fixture(t);
+    const { editor, ...project } = run('keys');
+    const empty = { DEPENDENCIES_HASH: '', SHADER_HASH: '' };
+    assert.deepEqual(run('keys', 'editor', empty), { editor });
+    assert.deepEqual(run('keys', 'project'), project);
+    assert.deepEqual(run('keys', 'project', empty), {});
+    assert.deepEqual(run('keys', 'editor', { UNITY_CACHE_KEY: '' }), {});
+    assert.deepEqual(run('keys', 'editor', { EDITOR_HASH: '' }), {});
+});
+
 test('only authenticated import data is restored and a bad cache leaves a cold project', t => {
     const { cwd, run } = fixture(t);
     const root = join(cwd, 'Library');

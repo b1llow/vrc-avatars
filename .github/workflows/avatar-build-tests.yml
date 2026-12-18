@@ -88,6 +88,36 @@ jobs:
       - name: Check reviewed source before using private inputs
         if: steps.plan.outputs.targets
         run: python -B -m Tools.PublicProject.verify --checkout
+      # The Editor depends only on the public revision and UPM lock. Cache it before any project download.
+      - name: Identify the pinned Windows Editor cache
+        id: editor-keys
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        env:
+          UNITY_CACHE_KEY: ${{ secrets.UNITY_CACHE_KEY }}
+          EDITOR_HASH: ${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/packages-lock.json') }}
+        run: node Tools/AvatarRelease/ci_cache.mjs keys editor
+      - name: Restore encrypted Windows Editor
+        id: editor-cache
+        if: steps.editor-keys.outputs.editor
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: restore
+          kind: editor
+          key: ${{ steps.editor-keys.outputs.editor }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      - name: Install if missing and verify the pinned Windows Editor
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        id: editor
+        timeout-minutes: 35
+        run: ./Tools/AvatarRelease/ci_windows.ps1 editor
+      - name: Cache encrypted Windows Editor
+        if: steps.editor-keys.outputs.editor && steps.editor-cache.outputs.exact != 'true'
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: save
+          kind: editor
+          key: ${{ steps.editor-keys.outputs.editor }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
       - name: Verify pinned Unity Cloud SDK and age
         if: steps.plan.outputs.targets
         run: python -B -m Tools.PublicProject.uam_tools
@@ -151,7 +181,7 @@ jobs:
             python -B -m unittest discover -b -s "Tools/$suite" *> $null
             if ($LASTEXITCODE) { throw "Private regression suite failed in $suite" }
           }
-      - name: Identify compatible Win64 caches
+      - name: Identify compatible Library and shader caches
         id: keys
         if: steps.plan.outputs.targets && !inputs.restore_only
         env:
@@ -160,29 +190,7 @@ jobs:
           SHADER_HASH: ${{ hashFiles('Assets/**/*.shader', 'Assets/**/*.hlsl', 'Assets/**/*.cginc', 'Assets/**/*.lilcontainer', 'ProjectSettings/GraphicsSettings.asset', 'ProjectSettings/QualitySettings.asset') }}
           EDITOR_HASH: ${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/packages-lock.json') }}
           DEPENDENCIES_HASH: ${{ hashFiles('Packages/*.json', 'Tools/VpmPackages/patches/**', 'Tools/VpmPackages/seed/**', 'Tools/UnityPackages/assets.tsv', 'Tools/UnityPackages/overrides.json', 'Tools/UnityPackages/vpm-sfx.json') }}
-        run: node Tools/AvatarRelease/ci_cache.mjs keys
-      - name: Restore encrypted Windows Editor
-        id: editor-cache
-        if: steps.keys.outputs.editor
-        uses: ./.github/actions/unity-cache
-        with:
-          mode: restore
-          kind: editor
-          key: ${{ steps.keys.outputs.editor }}
-          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
-      - name: Install if missing and verify the pinned Windows Editor
-        if: steps.plan.outputs.targets && !inputs.restore_only
-        id: editor
-        timeout-minutes: 35
-        run: ./Tools/AvatarRelease/ci_windows.ps1 editor
-      - name: Cache encrypted Windows Editor
-        if: steps.keys.outputs.editor && steps.editor-cache.outputs.exact != 'true'
-        uses: ./.github/actions/unity-cache
-        with:
-          mode: save
-          kind: editor
-          key: ${{ steps.keys.outputs.editor }}
-          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+        run: node Tools/AvatarRelease/ci_cache.mjs keys project
       - name: Restore encrypted Unity Library
         id: library-cache
         if: steps.keys.outputs.library
@@ -282,7 +290,7 @@ jobs:
           IMPORTS: ${{ steps.imports.outcome }}
           PACKAGES: ${{ steps.packages.outcome }}
           EDITOR: ${{ steps.editor.outcome }}
-          EDITOR_CACHE: ${{ steps.editor-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.editor && 'cold' || 'off' }}
+          EDITOR_CACHE: ${{ steps.editor-cache.outputs.hit == 'true' && 'hit' || steps.editor-keys.outputs.editor && 'cold' || 'off' }}
           LIBRARY_CACHE: ${{ steps.library-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.library && 'cold' || 'off' }}
           SHADER_CACHE: ${{ steps.shaders-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.shaders && 'cold' || 'off' }}
           LICENSE: ${{ steps.activation.outcome }}
