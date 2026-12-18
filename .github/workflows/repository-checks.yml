@@ -1,10 +1,22 @@
 name: Repository checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
 permissions:
   contents: read
 
+# A closed PR supersedes its old run without running either job or needing write access.
+# Default branch pushes always have separate groups, even while waiting for a runner.
+concurrency:
+  group: >-
+    source-${{ github.event_name }}-${{ github.event.number ||
+    (github.ref_name == github.event.repository.default_branch && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref_name != github.event.repository.default_branch }}
+
 jobs:
   offline:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -51,3 +63,51 @@ jobs:
           python -B -m unittest discover -s Tools/VpmPackages -p 'test_*.py'
           python -B -m unittest discover -s Tools/UnityPackages -p 'test_*.py'
           python -B -m unittest discover -s Tools/PublicProject -p 'test_*.py'
+
+  windows-source:
+    if: github.event.action != 'closed'
+    name: Windows source checks
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14'
+      - name: Verify the checkout and plan all targets without installing assets
+        run: |
+          python -B -m Tools.PublicProject.verify --checkout
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -m Tools.AvatarRelease.build_tests --plan --targets all
+      - name: Measure runner capacity before any paging changes
+        run: |
+          $capacity = python -B -c "import os; from Tools.unity_editor import job_worker_count; print(os.process_cpu_count() or 1, job_worker_count())"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $cpus, $workers = $capacity.Split(' ')
+          $memory = Get-CimInstance Win32_PerfRawData_PerfOS_Memory
+          $ram = [Math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
+          $limit = [Math]::Round($memory.CommitLimit / 1GB, 1)
+          $available = [Math]::Round(($memory.CommitLimit - $memory.CommittedBytes) / 1GB, 1)
+          $free = [Math]::Round((Get-Item -LiteralPath $env:GITHUB_WORKSPACE).PSDrive.Free / 1GB, 1)
+          @(
+            "### Windows source checks"
+            "Available CPUs $cpus · Unity job workers $workers · RAM $ram GiB"
+            "Commit limit $limit GiB · Available commit $available GiB · Workspace free $free GiB"
+            "Synthetic inputs only. No Unity activation, licensed downloads or avatar builds."
+          ) | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - name: Test Windows launch, path handling and pinned local imports
+        run: |
+          foreach ($suite in @('AvatarRelease','VpmPackages','UnityPackages','PublicProject')) {
+            python -B -m unittest discover -b -s "Tools/$suite" -p 'test_*.py'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Test cache authentication with disposable fixtures
+        run: node --test Tools/AvatarRelease/test_ci_cache.mjs
