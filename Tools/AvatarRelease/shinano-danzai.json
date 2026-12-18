@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "profile": "shinano-danzai",
+  "targets": [
+    {
+      "key": "ShinanoDanzai",
+      "scene": "Assets/_Project/Shinano/Avatar/Danzai/Shinano Danzai Necropolis.unity",
+      "root": "Shinano - Danzai Necropolis",
+      "name": "Shinano - Danzai Necropolis"
+    },
+    {
+      "key": "ShinanoOptimized",
+      "scene": "Assets/_Project/Shinano/Avatar/Danzai/Shinano Danzai Necropolis Optimized.unity",
+      "root": "Shinano - Danzai Necropolis Optimized",
+      "name": "Shinano - Danzai Necropolis Optimized"
+    }
+  ]
+}

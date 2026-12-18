@@ -1,0 +1,176 @@
+"""Fetch an immutable dependency without putting MEGA credentials in the lock or logs."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
+import ntpath
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import urllib.parse
+import urllib.request
+
+
+def sha256(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def check_hash(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise ValueError("Expected a lowercase SHA-256 digest")
+    return value
+
+
+def relative_path(name: str) -> str:
+    # Interpret lock paths identically on Windows and in the Linux contract tests.
+    if (not isinstance(name, str) or "\\" in name or any(
+            part in ("", ".", "..") or ntpath.isreserved(part) or part.endswith((" ", "."))
+            for part in name.split("/"))):
+        raise ValueError(f"Invalid relative path: {name!r}")
+    return name
+
+
+@dataclass(frozen=True)
+class Source:
+    uri: str
+    sha256: str
+    size: int
+
+    def __post_init__(self):
+        check_hash(self.sha256)
+        if type(self.size) is not int or self.size <= 0:
+            raise ValueError("Expected a positive download size")
+        u = urllib.parse.urlsplit(self.uri)
+        if (u.scheme not in {"file", "https", "mega"} or u.username is not None or
+                u.password is not None or u.fragment or not u.path.startswith("/")):
+            raise ValueError("Expected file://, https:// or mega:// without credentials or fragments")
+        if u.scheme == "mega":
+            if u.netloc != "booth" or u.query:
+                raise ValueError("Use mega://booth/<relative path>")
+            relative_path(self.name)
+        elif u.scheme == "file":
+            if u.netloc not in ("", "localhost") or u.query or u.path.startswith("//"):
+                raise ValueError("Use a local file URI")
+        elif not u.hostname:
+            raise ValueError("Expected an HTTPS host")
+
+    @property
+    def name(self) -> str:
+        return urllib.parse.unquote(urllib.parse.urlsplit(self.uri).path[1:], errors="strict")
+
+    def verify(self, path: Path) -> None:
+        if (path.is_symlink() or not path.is_file() or path.stat().st_size != self.size
+                or sha256(path) != self.sha256):
+            raise ValueError(f"Size or SHA-256 mismatch for {self.sha256}")
+
+
+class HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise ValueError("Refusing non-HTTPS redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def https_get(source: Source, path: Path) -> None:
+    with urllib.request.build_opener(HttpsOnly).open(source.uri, timeout=90) as response, path.open("xb") as dst:
+        remaining = source.size
+        while chunk := response.read(min(1024 * 1024, remaining + 1)):
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise ValueError("Download exceeds pinned size")
+            dst.write(chunk)
+
+
+def mega(command: str, *args: str) -> None:
+    # Invoke the native client directly. Windows' .bat wrappers can reinterpret file names.
+    if os.name == "nt":
+        program = shutil.which("MEGAclient.exe") or str(Path(os.environ["LOCALAPPDATA"]) / "MEGAcmd/MEGAclient.exe")
+        argv = [program, command, *args]
+    else:
+        argv = ["mega-" + command, *args]
+    try:
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=1800 if command == "get" else 120,
+                                env={k: v for k, v in os.environ.items() if k not in {
+                                    "MEGA_FOLDER_LINK", "AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI",
+                                    "AVATAR_RELEASE_BINDINGS", "TRITURBO_VPM_HEADER", "TRITURBO_VPM_URL"}})
+    except FileNotFoundError:
+        raise ValueError("Install MEGAcmd or use --booth-dir for a local mirror") from None
+    except (subprocess.TimeoutExpired, OSError):
+        raise ValueError(f"MEGA {command} timed out or could not start") from None
+    if result.returncode:
+        raise ValueError(f"MEGA {command} failed ({result.returncode}). Check the folder link, session and transfer quota.")
+
+
+class Downloads:
+    def __init__(self, cache: Path | None, booth: Path | None = None):
+        self.cache = cache
+        self.booth = booth
+        self.connected = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.connected:
+            self.connected = False
+            mega("logout")
+
+    def mega_get(self, source: Source, folder: Path) -> Path:
+        if not self.connected:
+            link = os.getenv("MEGA_FOLDER_LINK", "").strip()
+            if not re.fullmatch(r"https://mega\.(?:nz|io)/folder/[\w-]+#[\w-]+", link, re.ASCII):
+                raise ValueError("Set MEGA_FOLDER_LINK to a folder link including its key, or supply --booth-dir")
+            mega("login", link)
+            self.connected = True
+        mega("get", "/" + source.name, str(folder))
+        return folder / Path(source.name).name
+
+    def local(self, source: Source) -> Path | None:
+        """Verify an explicit local input without starting a download or inspecting credentials."""
+        uri = urllib.parse.urlsplit(source.uri)
+        if uri.scheme == "file":
+            path = Path(urllib.request.url2pathname(uri.path))
+            if not path.is_absolute() or path.drive.startswith("\\\\"):
+                raise ValueError("Expected an absolute local file")
+        elif uri.scheme == "mega" and self.booth is not None:
+            path = self.booth / source.name
+            if not path.resolve().is_relative_to(self.booth.resolve()):
+                raise ValueError("Mirror path escapes --booth-dir")
+        else:
+            return None
+        source.verify(path)
+        return path
+
+    @contextmanager
+    def fetch(self, source: Source):
+        path = self.local(source)
+        if path is not None:
+            yield path
+            return
+
+        uri = urllib.parse.urlsplit(source.uri)
+        cached = self.cache / source.sha256 if self.cache else None
+        if cached:
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            if cached.exists():
+                source.verify(cached)
+                yield cached
+                return
+
+        with tempfile.TemporaryDirectory(dir=self.cache, prefix="unitypackage-") as scratch:
+            folder = Path(scratch)
+            if uri.scheme == "https":
+                path = folder / "download"
+                https_get(source, path)
+            else:
+                path = self.mega_get(source, folder)
+            source.verify(path)
+            if cached:
+                path.replace(cached)
+                path = cached
+            yield path

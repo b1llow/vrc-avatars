@@ -1,0 +1,3 @@
+# Git tracks only the manifests. `python -m Tools.VpmPackages.restore` installs every VPM package with vrc-get,
+# copies the seeded files from Tools/VpmPackages/seed and applies the SDK patches.
+/*/

@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "profile": "shinano-danzai-nsfw",
+  "targets": [
+    {
+      "key": "ShinanoDanzaiNSFW",
+      "scene": "Assets/_Project/Shinano/Avatar/Danzai/Shinano Danzai Necropolis NSFW.unity",
+      "root": "Shinano - Danzai Necropolis (NSFW)",
+      "name": "Shinano - Danzai Necropolis (NSFW)"
+    }
+  ]
+}

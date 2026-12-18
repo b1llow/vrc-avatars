@@ -1,0 +1,53 @@
+name: Repository checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '9.0.x'
+      - name: Verify the public file list and logical target catalog
+        run: |
+          python -B -m Tools.PublicProject.verify --checkout
+          python -B -m Tools.AvatarRelease.build_tests --plan --targets all
+      - name: Check contracts and C# changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # After a rebase the previous push may no longer be reachable from any fetched ref.
+          # Use the new-branch comparison in that case. Keep pull requests pinned to their base.
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && ! git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null; then
+            BASE=""
+          fi
+          if [[ "$BASE" =~ ^0+$ || -z "$BASE" ]]; then
+            BASE=$(git merge-base HEAD "origin/$DEFAULT_BRANCH" || true)
+            if [[ "$BASE" == "$(git rev-parse HEAD)" ]]; then
+              BASE=$(git rev-parse --verify --quiet HEAD^ || true)
+            fi
+          fi
+          if [[ -n "$BASE" ]]; then
+            args=(--base "$BASE")
+          else
+            args=(--initial)
+          fi
+          python -B -m Tools.GuidanceChecks.repository "${args[@]}"
+          python -B -m Tools.GuidanceChecks.csharp_style "${args[@]}"
+      - name: Regression tests
+        run: |
+          python -B -m unittest discover -s Tools/GuidanceChecks -p 'test_*.py'
+          python -B -m unittest discover -s Tools/AvatarRelease -p 'test_*.py'
+          python -B -m unittest discover -s Tools/VpmPackages -p 'test_*.py'
+          python -B -m unittest discover -s Tools/UnityPackages -p 'test_*.py'
+          python -B -m unittest discover -s Tools/PublicProject -p 'test_*.py'

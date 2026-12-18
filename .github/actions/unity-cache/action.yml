@@ -1,0 +1,68 @@
+name: Encrypted Unity cache
+description: Restore or save an authenticated, compressed snapshot of a single Unity cache.
+inputs:
+  mode:
+    description: restore or save
+    required: true
+  kind:
+    description: editor, library or shaders
+    required: true
+  key:
+    description: Exact compatibility key
+    required: true
+  prefix:
+    description: Optional fallback prefix for incrementally compiled shaders
+    default: ''
+  encryption-key:
+    description: Independent repository cache key
+    required: true
+outputs:
+  hit:
+    description: True only after authenticating and extracting the snapshot
+    value: ${{ steps.unpack.outputs.restored }}
+  exact:
+    description: True if GitHub already has an entry for this immutable key
+    value: ${{ steps.fetch.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Download ciphertext
+      id: fetch
+      if: inputs.mode == 'restore'
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: Builds/ActionCache/${{ inputs.kind }}.bin
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.prefix }}
+    - name: Verify archive before extraction
+      id: unpack
+      if: steps.fetch.outputs.cache-matched-key
+      env:
+        UNITY_CACHE_KEY: ${{ inputs.encryption-key }}
+        CACHE_ID: ${{ steps.fetch.outputs.cache-matched-key }}
+        CACHE_KIND: ${{ inputs.kind }}
+      shell: pwsh
+      run: node Tools/AvatarRelease/ci_cache.mjs restore $env:CACHE_KIND
+    - name: Compress and encrypt snapshot
+      id: pack
+      if: inputs.mode == 'save'
+      env:
+        UNITY_CACHE_KEY: ${{ inputs.encryption-key }}
+        CACHE_ID: ${{ inputs.key }}
+        CACHE_KIND: ${{ inputs.kind }}
+      shell: pwsh
+      run: node Tools/AvatarRelease/ci_cache.mjs save $env:CACHE_KIND
+    - name: Upload ciphertext
+      if: steps.pack.outputs.saved == 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: Builds/ActionCache/${{ inputs.kind }}.bin
+        key: ${{ inputs.key }}
+    - name: Free staging space
+      if: always() && steps.pack.outputs.saved == 'true'
+      shell: pwsh
+      env:
+        CACHE_KIND: ${{ inputs.kind }}
+      run: Remove-Item -LiteralPath "Builds/ActionCache/$env:CACHE_KIND.bin" -Force

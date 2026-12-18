@@ -1,0 +1,286 @@
+name: Avatar build tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'all, selestia, shinano or comma-separated avatar keys'
+        default: all
+        required: true
+      restore_only:
+        description: 'Verify the dependency restore without launching Unity'
+        type: boolean
+        default: false
+  # Run once on the trusted push. Never execute a PR merge ref with repository secrets.
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    # Only the protected default branch may request the environment.
+    if: >-
+      !github.event.repository.private && !github.event.deleted &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref_type == 'branch' && github.ref_protected &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.AVATAR_BUILD_REPOSITORY_ID != '' && github.repository_id == vars.AVATAR_BUILD_REPOSITORY_ID
+    environment: avatar-build-windows
+    concurrency:
+      group: ${{ inputs.restore_only && github.run_id || 'avatar-tests-windows' }}
+      queue: max
+    runs-on: windows-2025
+    timeout-minutes: 355
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.14'
+      - name: Select and verify avatar identities
+        id: plan
+        env:
+          TARGETS: ${{ inputs.targets || 'all' }}
+          BASE: ${{ github.event.before }}
+        run: |
+          "SETUP_STARTED=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV
+          $options = @('--targets', $env:TARGETS, '--plan')
+          if ($env:BASE) { $options += @('--base', $env:BASE) }
+          python -B -m Tools.AvatarRelease.build_tests @options
+      - name: Run import and launcher tests
+        if: steps.plan.outputs.targets
+        run: |
+          python -B -m unittest -b Tools.UnityPackages.test_restore Tools.UnityPackages.test_overlay Tools.AvatarRelease.test_build_tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test Tools/AvatarRelease/test_ci_cache.mjs
+      # At 7,292 imports the hosted VM ran out of commit with 50 GiB of disk still free.
+      # Reserve paging space before any credentials are loaded. This runner is disposable.
+      - name: Reserve 24 GiB of paging space for Unity
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
+        with:
+          minimum-size: 24GB
+          maximum-size: 32GB
+          disk-root: 'D:'
+      - name: Report the live Windows commit limit
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        run: |
+          $memory = Get-CimInstance -ClassName Win32_PerfRawData_PerfOS_Memory
+          $limit = [Math]::Round($memory.CommitLimit / 1GB, 1)
+          $available = [Math]::Round(($memory.CommitLimit - $memory.CommittedBytes) / 1GB, 1)
+          $cores = [Environment]::ProcessorCount
+          $workers = [Math]::Max(1, $cores - 1)
+          $ram = [Math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 1)
+          $free = [Math]::Round((Get-PSDrive D).Free / 1GB, 1)
+          "Windows runner — $cores logical CPUs, $workers requested job workers, $ram GiB RAM, $free GiB free on D" >> $env:GITHUB_STEP_SUMMARY
+          "Windows commit limit $limit GiB, available $available GiB"
+          if ($limit -lt 24) { throw 'Paging reservation did not take effect on this runner.' }
+      - name: Check reviewed source before using private inputs
+        if: steps.plan.outputs.targets
+        run: python -B -m Tools.PublicProject.verify --checkout
+      - name: Install pinned MEGAcmd
+        if: steps.plan.outputs.targets
+        run: ./Tools/AvatarRelease/ci_windows.ps1 mega
+      - name: Verify private authoring inputs
+        if: steps.plan.outputs.targets
+        env:
+          MEGA_FOLDER_LINK: ${{ secrets.MEGA_FOLDER_LINK }}
+          AVATAR_COMPANION_URI: ${{ secrets.AVATAR_COMPANION_URI }}
+        run: |
+          python -B -m Tools.PublicProject.companion
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -m Tools.PublicProject.companion --check
+      - name: Verify locked VPM packages and patches
+        id: packages
+        if: steps.plan.outputs.targets
+        env:
+          TRITURBO_VPM_URL: ${{ secrets.TRITURBO_VPM_URL }}
+          TRITURBO_VPM_HEADER: ${{ secrets.TRITURBO_VPM_HEADER }}
+        run: ./Tools/AvatarRelease/ci_windows.ps1 vpm
+      - name: Restore and verify BOOTH UnityPackages
+        if: steps.plan.outputs.targets
+        id: imports
+        timeout-minutes: 60
+        env:
+          MEGA_FOLDER_LINK: ${{ secrets.MEGA_FOLDER_LINK }}
+          AVATAR_OVERLAY_URI: ${{ secrets.AVATAR_OVERLAY_URI }}
+        run: |
+          python -B -m Tools.UnityPackages.restore --no-cache
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -m Tools.UnityPackages.restore --check
+      - name: Bind and check local scene identities
+        if: steps.plan.outputs.targets
+        env:
+          AVATAR_RELEASE_BINDINGS: ${{ secrets.AVATAR_RELEASE_BINDINGS }}
+        run: |
+          python -B -m Tools.AvatarRelease.bindings --from-env
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -m Tools.AvatarRelease.bindings --check
+      - name: Audit the actual private scene, seed and patch files
+        if: steps.plan.outputs.targets
+        run: |
+          python -B -m Tools.GuidanceChecks.repository --initial
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($suite in @('GuidanceChecks','AvatarRelease','VpmPackages','UnityPackages','PublicProject')) {
+            python -B -m unittest discover -b -s "Tools/$suite" *> $null
+            if ($LASTEXITCODE) { throw "Private regression suite failed in $suite" }
+          }
+      - name: Identify compatible Win64 caches
+        id: keys
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        env:
+          UNITY_CACHE_KEY: ${{ secrets.UNITY_CACHE_KEY }}
+          TARGETS: ${{ steps.plan.outputs.targets }}
+          SHADER_HASH: ${{ hashFiles('Assets/**/*.shader', 'Assets/**/*.hlsl', 'Assets/**/*.cginc', 'Assets/**/*.lilcontainer', 'ProjectSettings/GraphicsSettings.asset', 'ProjectSettings/QualitySettings.asset') }}
+          EDITOR_HASH: ${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/packages-lock.json') }}
+          DEPENDENCIES_HASH: ${{ hashFiles('Packages/*.json', 'Tools/VpmPackages/patches/**', 'Tools/VpmPackages/seed/**', 'Tools/UnityPackages/assets.tsv', 'Tools/UnityPackages/overrides.json', 'Tools/UnityPackages/vpm-sfx.json') }}
+        run: node Tools/AvatarRelease/ci_cache.mjs keys
+      - name: Restore encrypted Windows Editor
+        id: editor-cache
+        if: steps.keys.outputs.editor
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: restore
+          kind: editor
+          key: ${{ steps.keys.outputs.editor }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      - name: Install if missing and verify the pinned Windows Editor
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        id: editor
+        timeout-minutes: 35
+        run: ./Tools/AvatarRelease/ci_windows.ps1 editor
+      - name: Cache encrypted Windows Editor
+        if: steps.keys.outputs.editor && steps.editor-cache.outputs.exact != 'true'
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: save
+          kind: editor
+          key: ${{ steps.keys.outputs.editor }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      - name: Restore encrypted Unity Library
+        id: library-cache
+        if: steps.keys.outputs.library
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: restore
+          kind: library
+          key: ${{ steps.keys.outputs.library }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      - name: Restore encrypted compiled shaders
+        id: shaders-cache
+        if: steps.keys.outputs.shaders && steps.library-cache.outputs.hit == 'true'
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: restore
+          kind: shaders
+          key: ${{ steps.keys.outputs.shaders }}
+          prefix: ${{ steps.keys.outputs.shader_prefix }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      - name: Activate Unity on the temporary runner
+        if: steps.plan.outputs.targets && !inputs.restore_only
+        id: activation
+        timeout-minutes: 5
+        env:
+          UNITY_LICENSING_CONFIG: ${{ secrets.UNITY_LICENSING_CONFIG }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        run: ./Tools/AvatarRelease/ci_windows.ps1 activate
+      # Save cold imports before any SDK failures. On a hit the first SDK launch refreshes changed assets.
+      - name: Import project on a cold runner
+        id: warmup
+        if: steps.activation.outcome == 'success' && steps.library-cache.outputs.hit != 'true'
+        timeout-minutes: 105
+        run: python -B -m Tools.AvatarRelease.build_tests --background --import-only
+      - name: Cache encrypted Unity Library
+        if: steps.keys.outputs.library && steps.library-cache.outputs.exact != 'true'
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: save
+          kind: library
+          key: ${{ steps.keys.outputs.library }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      # A step groups receipts for display. Every avatar gets a new Editor on the same Library and seat.
+      - name: Build and audit ${{ steps.plan.outputs.batch1 }}
+        id: build1
+        if: ${{ !cancelled() && steps.activation.outcome == 'success' && steps.warmup.outcome != 'failure' && steps.plan.outputs.batch1 != '' }}
+        timeout-minutes: 75
+        env:
+          TARGETS: ${{ steps.plan.outputs.batch1 }}
+        run: python -B -m Tools.AvatarRelease.build_tests --background --isolate --targets $env:TARGETS
+      - name: Build and audit ${{ steps.plan.outputs.batch2 }}
+        id: build2
+        if: ${{ !cancelled() && steps.activation.outcome == 'success' && steps.warmup.outcome != 'failure' && steps.plan.outputs.batch2 != '' }}
+        timeout-minutes: 75
+        env:
+          TARGETS: ${{ steps.plan.outputs.batch2 }}
+        run: python -B -m Tools.AvatarRelease.build_tests --background --isolate --targets $env:TARGETS
+      - name: Build and audit ${{ steps.plan.outputs.batch3 }}
+        id: build3
+        if: ${{ !cancelled() && steps.activation.outcome == 'success' && steps.warmup.outcome != 'failure' && steps.plan.outputs.batch3 != '' }}
+        timeout-minutes: 75
+        env:
+          TARGETS: ${{ steps.plan.outputs.batch3 }}
+        run: python -B -m Tools.AvatarRelease.build_tests --background --isolate --targets $env:TARGETS
+      - name: Build and audit ${{ steps.plan.outputs.batch4 }}
+        id: build4
+        if: ${{ !cancelled() && steps.activation.outcome == 'success' && steps.warmup.outcome != 'failure' && steps.plan.outputs.batch4 != '' }}
+        timeout-minutes: 75
+        env:
+          TARGETS: ${{ steps.plan.outputs.batch4 }}
+        run: python -B -m Tools.AvatarRelease.build_tests --background --isolate --targets $env:TARGETS
+      - name: Return temporary Unity license
+        id: license-return
+        if: always() && (steps.activation.outcome == 'success' || steps.activation.outcome == 'cancelled')
+        timeout-minutes: 5
+        env:
+          # Only use the credentials for serial return or the Personal entitlement fallback.
+          UNITY_LICENSING_CONFIG: ${{ secrets.UNITY_LICENSING_CONFIG && 'configured' || '' }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL && 'configured' || '' }}
+          UNITY_EMAIL: ${{ !secrets.UNITY_LICENSING_CONFIG && secrets.UNITY_EMAIL || '' }}
+          UNITY_PASSWORD: ${{ !secrets.UNITY_LICENSING_CONFIG && secrets.UNITY_PASSWORD || '' }}
+        run: ./Tools/AvatarRelease/ci_windows.ps1 return
+      - name: Cache encrypted compiled shaders
+        if: steps.keys.outputs.shaders && steps.shaders-cache.outputs.exact != 'true'
+        uses: ./.github/actions/unity-cache
+        with:
+          mode: save
+          kind: shaders
+          key: ${{ steps.keys.outputs.shaders }}
+          encryption-key: ${{ secrets.UNITY_CACHE_KEY }}
+      - name: Summarize setup
+        if: always()
+        env:
+          TARGETS: ${{ steps.plan.outputs.targets }}
+          IMPORTS: ${{ steps.imports.outcome }}
+          PACKAGES: ${{ steps.packages.outcome }}
+          EDITOR: ${{ steps.editor.outcome }}
+          EDITOR_CACHE: ${{ steps.editor-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.editor && 'cold' || 'off' }}
+          LIBRARY_CACHE: ${{ steps.library-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.library && 'cold' || 'off' }}
+          SHADER_CACHE: ${{ steps.shaders-cache.outputs.hit == 'true' && 'hit' || steps.keys.outputs.shaders && 'cold' || 'off' }}
+          LICENSE: ${{ steps.activation.outcome }}
+          RETURNED: ${{ steps.license-return.outcome }}
+          BUILDS: ${{ steps.build1.outcome }}, ${{ steps.build2.outcome }}, ${{ steps.build3.outcome }}, ${{ steps.build4.outcome }}
+        run: |
+          $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$env:SETUP_STARTED
+          if ($env:SETUP_STARTED) { "Elapsed since planning — $elapsed seconds" >> $env:GITHUB_STEP_SUMMARY }
+          "Selected avatars — $env:TARGETS" >> $env:GITHUB_STEP_SUMMARY
+          "Editor cache — $env:EDITOR_CACHE. Library cache — $env:LIBRARY_CACHE. Shader cache — $env:SHADER_CACHE." >> $env:GITHUB_STEP_SUMMARY
+          "VPM — $env:PACKAGES. BOOTH — $env:IMPORTS. Editor — $env:EDITOR. Activation — $env:LICENSE. Return step — $env:RETURNED. SDK batches — $env:BUILDS." >> $env:GITHUB_STEP_SUMMARY
+          if ($env:LICENSE -eq 'success') {
+            $times = @(Get-ChildItem -Path 'Builds/AvatarBuildTests/*/results.json' -ErrorAction SilentlyContinue |
+              ForEach-Object { (Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json).targets } |
+              Where-Object { $null -ne $_.milliseconds })
+            $minutes = [Math]::Round(($times | Measure-Object milliseconds -Sum).Sum / 60000, 1)
+            "SDK build and audit time — $minutes min across $($times.Count)/$($env:TARGETS.Split(',').Count) timed avatars." >> $env:GITHUB_STEP_SUMMARY
+          }
