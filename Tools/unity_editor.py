@@ -41,7 +41,8 @@ def run_editor(editor: Path, project: Path, args: list[str], *, progress: Callab
                "-buildTarget", "Win64", "-force-d3d11", *args]
     # Import-time Editor scripts should not inherit credentials used only for downloading packages.
     private = {"MEGA_FOLDER_LINK", "TRITURBO_VPM_URL", "TRITURBO_VPM_HEADER",
-               "AVATAR_RELEASE_BINDINGS", "AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI", "UNITY_CACHE_KEY"}
+               "AVATAR_RELEASE_BINDINGS", "AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI", "UNITY_CACHE_KEY",
+               "UAM_PROJECT", "UAM_KEY_ID", "UAM_KEY_SECRET", "UAM_AGE_IDENTITY"}
     options = {"cwd": project}
     if background and os.name == "nt":
         # Keep one usable CPU for the runner and licensing client on both private and public hosts.

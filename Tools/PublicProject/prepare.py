@@ -27,7 +27,8 @@ def vpm(project, check):
     # vrc-get uses the operator's configured public and private VPM listings.
     hidden = {"MEGA_FOLDER_LINK", "AVATAR_RELEASE_BINDINGS", "AVATAR_COMPANION_URI", "AVATAR_OVERLAY_URI",
               "UNITY_CACHE_KEY", "UNITY_EMAIL", "UNITY_PASSWORD", "UNITY_SERIAL", "UNITY_LICENSING_CONFIG",
-              "TRITURBO_VPM_URL", "TRITURBO_VPM_HEADER"}
+              "TRITURBO_VPM_URL", "TRITURBO_VPM_HEADER",
+              "UAM_PROJECT", "UAM_KEY_ID", "UAM_KEY_SECRET", "UAM_AGE_IDENTITY"}
     env = {k: v for k, v in os.environ.items() if k.upper() not in hidden}
     result = subprocess.run(command, cwd=project, env=env, stdin=subprocess.DEVNULL, capture_output=True)
     if result.returncode:

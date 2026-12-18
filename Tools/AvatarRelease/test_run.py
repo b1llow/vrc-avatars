@@ -32,7 +32,9 @@ class ReleaseCommandTests(unittest.TestCase):
                 confirmation = ["--confirm-rights"] if mode == "Publish" else []
                 version = subprocess.CompletedProcess([], 0, stdout="6000.0.67f1\n")
                 exit_status = subprocess.CompletedProcess([], 23)
-                with patch.object(subprocess, "run", side_effect=[version, exit_status]) as process:
+                # Keep the exact-argument test independent of the caller's environment and out of failure logs.
+                with patch.object(os, "environ", {}), \
+                        patch.object(subprocess, "run", side_effect=[version, exit_status]) as process:
                     self.assertEqual(run.main([mode, *self.args, *confirmation]), 23)
                 expected = [str(self.editor), "-batchmode", "-projectPath", str(self.project),
                             "-buildTarget", "Win64", "-force-d3d11", "-executeMethod",
@@ -42,6 +44,16 @@ class ReleaseCommandTests(unittest.TestCase):
                     expected.append("-avatarReleaseConfirmRights")
                 self.assertEqual(process.call_args.args, (expected,))
                 self.assertEqual(process.call_args.kwargs, {"cwd": self.project})
+
+    def test_plan_filters_even_empty_protected_variables(self):
+        for value in ("", "fixture"):
+            environment = {"PATH": "tools", "AVATAR_RELEASE_BINDINGS": value, "UNITY_CACHE_KEY": value,
+                           "UAM_KEY_SECRET": value, "UAM_KEY_ID": value, "UAM_AGE_IDENTITY": value, "UAM_PROJECT": value}
+            with self.subTest(empty=not value), patch.object(os, "environ", environment), \
+                    patch.object(run, "resolve_editor", return_value=self.editor), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as process:
+                self.assertEqual(run.main(["Plan", *self.args]), 0)
+                self.assertEqual(process.call_args.kwargs, {"cwd": self.project, "env": {"PATH": "tools"}})
 
     def test_invalid_arguments_never_start_editor(self):
         cases = (["Publish"], ["VerifyPending", "--confirm-rights"], ["Plan", "--confirm-rights"],

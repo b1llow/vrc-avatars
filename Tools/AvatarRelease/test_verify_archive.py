@@ -2,6 +2,7 @@ import hashlib
 import io
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -92,7 +93,13 @@ class ReleaseArchiveTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
             archive = directory / f"{ROOT}.tar.zst"
-            subprocess.run(["tar", "--zstd", "-cf", str(archive), "-C", str(directory), ROOT], check=True)
+            if sys.version_info >= (3, 14):
+                # The Windows 2025 runner's tar can crash when writing this Unicode fixture.
+                # Keep real Zstandard compression, the versioned directory and all filenames.
+                with tarfile.open(archive, "w:zst", format=tarfile.PAX_FORMAT) as package:
+                    package.add(directory / ROOT, arcname=ROOT)
+            else:
+                subprocess.run(["tar", "--zstd", "-cf", str(archive), "-C", str(directory), ROOT], check=True)
             digest = sha(archive.read_bytes())
             sidecar = archive.with_suffix(".zst.sha256")
             sidecar.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")

@@ -97,7 +97,8 @@ def mega(command: str, *args: str) -> None:
                                 stderr=subprocess.DEVNULL, timeout=1800 if command == "get" else 120,
                                 env={k: v for k, v in os.environ.items() if k not in {
                                     "MEGA_FOLDER_LINK", "AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI",
-                                    "AVATAR_RELEASE_BINDINGS", "TRITURBO_VPM_HEADER", "TRITURBO_VPM_URL"}})
+                                    "AVATAR_RELEASE_BINDINGS", "TRITURBO_VPM_HEADER", "TRITURBO_VPM_URL",
+                                    "UAM_PROJECT", "UAM_KEY_ID", "UAM_KEY_SECRET", "UAM_AGE_IDENTITY"}})
     except FileNotFoundError:
         raise ValueError("Install MEGAcmd or use --booth-dir for a local mirror") from None
     except (subprocess.TimeoutExpired, OSError):
