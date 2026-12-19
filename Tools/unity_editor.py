@@ -34,6 +34,11 @@ def resolve_editor(project: Path, override: Path | None = None) -> Path:
     return editor
 
 
+def job_worker_count() -> int:
+    """Leave one usable CPU for the runner and licensing client, with a minimum of one worker."""
+    return max(1, (os.process_cpu_count() or 1) - 1)
+
+
 def run_editor(editor: Path, project: Path, args: list[str], *, progress: Callable[[], None] | None = None,
                background: bool = False) -> int:
     project = project.resolve()
@@ -45,9 +50,8 @@ def run_editor(editor: Path, project: Path, args: list[str], *, progress: Callab
                "UAM_PROJECT", "UAM_KEY_ID", "UAM_KEY_SECRET", "UAM_AGE_IDENTITY"}
     options = {"cwd": project}
     if background and os.name == "nt":
-        # Keep one usable CPU for the runner and licensing client on both private and public hosts.
         options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
-        workers = max(1, (os.process_cpu_count() or 1) - 1)
+        workers = job_worker_count()
         command.extend(["-job-worker-count", str(workers)])
         print(f"Unity job workers: {workers}", flush=True)
     if private.intersection(os.environ):
