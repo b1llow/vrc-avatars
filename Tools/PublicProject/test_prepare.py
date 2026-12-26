@@ -35,8 +35,9 @@ class PrepareTests(unittest.TestCase):
 
     def test_credentials_do_not_reach_vpm_or_console(self):
         env = {"PATH": "tools", "AVATAR_RELEASE_BINDINGS": "private", "AVATAR_COMPANION_URI": "private",
-               "AVATAR_OVERLAY_URI": "private", "MEGA_FOLDER_LINK": "private", "UNITY_PASSWORD": "private",
-               "TRITURBO_VPM_HEADER": "private"}
+               "AVATAR_OVERLAY_URI": "private", "BOOTH_WORKER_URL": "private",
+               "CF_ACCESS_CLIENT_ID": "private", "CF_ACCESS_CLIENT_SECRET": "private",
+               "UNITY_PASSWORD": "private", "TRITURBO_VPM_HEADER": "private"}
         with patch("os.environ", env), patch("subprocess.run") as run:
             run.return_value.returncode = 1
             run.return_value.stdout = b""

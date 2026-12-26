@@ -15,13 +15,17 @@ if (!$CheckOnly) {
     }
     if ((Get-Item -LiteralPath $env:PROJECT_DIRECTORY).FullName -ne $root) { throw 'Wrong UBA project root' }
     $inputs = @{}
-    $required = @('MEGA_FOLDER_LINK','TRITURBO_VPM_URL','TRITURBO_VPM_HEADER','AVATAR_RELEASE_BINDINGS','AVATAR_OVERLAY_URI')
+    $required = @('BOOTH_WORKER_URL','TRITURBO_VPM_URL','TRITURBO_VPM_HEADER','AVATAR_RELEASE_BINDINGS','AVATAR_OVERLAY_URI')
     if (Test-Path -LiteralPath 'Packages/authoring-inputs.json') { $required += 'AVATAR_COMPANION_URI' }
     foreach ($name in $required) {
         $inputs[$name] = [Environment]::GetEnvironmentVariable($name)
         if ([string]::IsNullOrWhiteSpace($inputs[$name])) {
             throw "Missing protected UBA variable $name"
         }
+        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    }
+    foreach ($name in @('CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET')) {
+        $inputs[$name] = [Environment]::GetEnvironmentVariable($name)
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }
 }
@@ -59,13 +63,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Invalid avatar selection or missing scene refe
 
 if (!$CheckOnly) {
     # UBA provides its own Editor and license. Install protected patches before VPM.
-    & ./Tools/AvatarRelease/ci_windows.ps1 mega
     if ($inputs.AVATAR_COMPANION_URI) {
-        $env:MEGA_FOLDER_LINK = $inputs.MEGA_FOLDER_LINK
         $env:AVATAR_COMPANION_URI = $inputs.AVATAR_COMPANION_URI
         try { & $python -B -X utf8 -m Tools.PublicProject.companion }
         finally {
-            $env:MEGA_FOLDER_LINK = $null
             $env:AVATAR_COMPANION_URI = $null
         }
         if ($LASTEXITCODE -ne 0) { throw 'Authoring input verification failed' }
@@ -78,11 +79,15 @@ if (!$CheckOnly) {
         $env:TRITURBO_VPM_URL = $null
         $env:TRITURBO_VPM_HEADER = $null
     }
-    $env:MEGA_FOLDER_LINK = $inputs.MEGA_FOLDER_LINK
+    $env:BOOTH_WORKER_URL = $inputs.BOOTH_WORKER_URL
+    $env:CF_ACCESS_CLIENT_ID = $inputs.CF_ACCESS_CLIENT_ID
+    $env:CF_ACCESS_CLIENT_SECRET = $inputs.CF_ACCESS_CLIENT_SECRET
     $env:AVATAR_OVERLAY_URI = $inputs.AVATAR_OVERLAY_URI
     try { & $python -B -X utf8 -m Tools.UnityPackages.restore --no-cache }
     finally {
-        $env:MEGA_FOLDER_LINK = $null
+        $env:BOOTH_WORKER_URL = $null
+        $env:CF_ACCESS_CLIENT_ID = $null
+        $env:CF_ACCESS_CLIENT_SECRET = $null
         $env:AVATAR_OVERLAY_URI = $null
     }
     if ($LASTEXITCODE -ne 0) { throw 'BOOTH restore failed' }

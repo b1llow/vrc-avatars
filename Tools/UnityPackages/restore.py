@@ -92,24 +92,49 @@ def stage(project: Path, scratch: Path, sources, assets, edits, missing, downloa
 
     planned = [(source, selected) for source, packages in sources.items()
                if (selected := [pkg for pkg in packages if pkg.key in groups])]
-    total = sum(source.size for source, _ in planned)
-    if planned and local is None:
-        print(f"BOOTH | {len(planned)} archives | {total / 1024**2:.2f} MiB locked", flush=True)
+    worker_pkgs = []
+    archive_planned = []
+    for source, selected in planned:
+        if local is None and downloads.booth is None and source.uri.startswith("booth:///"):
+            worker_pkgs.extend(selected)
+        else:
+            archive_planned.append((source, selected))
+
+    if local is None and worker_pkgs:
+        missing_sizes = [pkg.key for pkg in worker_pkgs if type(pkg.size) is not int or pkg.size <= 0]
+        if missing_sizes:
+            raise ValueError("Missing pinned size for " + ", ".join(missing_sizes))
+        total = sum(pkg.size for pkg in worker_pkgs)
+        print(f"BOOTH | {len(worker_pkgs)} packages | {total / 1024**2:.2f} MiB locked", flush=True)
+        prior = 0
+        for index, pkg in enumerate(worker_pkgs, 1):
+            transfer = Transfer(pkg.size, index, len(worker_pkgs), prior, total)
+            with downloads.fetch_sha(pkg.sha256, pkg.size, transfer=transfer) as original:
+                prior += pkg.size
+                print(f"{transfer.label} | SHA-256 verified | {prior / 1024**2:.2f}/{total / 1024**2:.2f} MiB "
+                      f"({100 * prior / total:.2f}%) | extracting", flush=True)
+                archives.unpack(original, groups[pkg.key], scratch)
+
+    total = sum(source.size for source, _ in archive_planned)
+    if archive_planned and local is None:
+        print(f"BOOTH | {len(archive_planned)} archives | {total / 1024**2:.2f} MiB locked", flush=True)
     prior = 0
-    for index, (source, selected) in enumerate(planned, 1):
+    for index, (source, selected) in enumerate(archive_planned, 1):
         if local is not None:
             for pkg in selected:
                 print(f"Restoring {pkg.key} from a verified local purchase", flush=True)
                 with local[pkg.key].open(pkg) as original:
                     archives.unpack(original, groups[pkg.key], scratch)
             continue
-        transfer = Transfer(source.size, index, len(planned), prior, total)
+        transfer = Transfer(source.size, index, len(archive_planned), prior, total)
         with downloads.fetch(source, transfer=transfer) as outer:
             prior += source.size
             print(f"{transfer.label} | SHA-256 verified | {prior / 1024**2:.2f}/{total / 1024**2:.2f} MiB "
                   f"({100 * prior / total:.2f}%) | extracting", flush=True)
             for pkg in selected:
                 with archives.package(outer, source.name, pkg.members, pkg.sha256) as original:
+                    if pkg.size and original.stat().st_size != pkg.size:
+                        raise ValueError(f"Unexpected inner UnityPackage size: {pkg.key}")
                     archives.unpack(original, groups[pkg.key], scratch)
 
     pending = []
@@ -167,7 +192,7 @@ def restore(project: Path = PROJECT, *, check=False, booth=None, cache=True, lic
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--project", type=Path, default=PROJECT)
-    parser.add_argument("--booth-dir", type=Path, help="Resolve mega://booth/ against this local directory")
+    parser.add_argument("--booth-dir", type=Path, help="Resolve booth:/// against this local directory")
     parser.add_argument("--purchases-dir", type=Path, help="Match local purchase files by digest without a vendor mirror")
     parser.add_argument("--licensed-project", type=Path, help="Reuse hash-matching files from a licensed checkout")
     parser.add_argument("--check", action="store_true", help="Verify current imports without downloading or writing")
@@ -177,7 +202,8 @@ def main(argv=None):
         restore(args.project, check=args.check, booth=args.booth_dir, cache=not args.no_cache,
                 licensed=args.licensed_project, purchase_dir=args.purchases_dir)
     except (ValueError, OSError, tarfile.TarError, zipfile.BadZipFile, KeyError, TypeError) as exc:
-        private = os.getenv("GITHUB_ACTIONS") or os.getenv("UCB_BUILD_NUMBER") or os.getenv("AVATAR_OVERLAY_URI")
+        private = (os.getenv("GITHUB_ACTIONS") or os.getenv("UCB_BUILD_NUMBER")
+                   or os.getenv("AVATAR_OVERLAY_URI") or os.getenv("BOOTH_WORKER_URL"))
         detail = type(exc).__name__ if private and not isinstance(exc, MirrorError) else str(exc)
         print(f"UnityPackage restore failed: {detail}", file=sys.stderr)
         return 1

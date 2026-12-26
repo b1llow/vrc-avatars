@@ -9,14 +9,14 @@
 ## 先确认输入
 
 * 使用 [固定版本](ProjectSettings/ProjectVersion.txt) 的 Windows Unity、Python 3.14、Git、Windows bsdtar 和 vrc-get。先在自己的 VCC 中配置获得授权的私有 VPM 清单。不要将请求头写进仓库。
-* [原始商品锁](Packages/unitypackage-lock.json) 固定 23 个商品中的 33 个 UnityPackage。可直接使用匹配的原始 ZIP、RAR 或 UnityPackage，文件名和所在子目录不限。也支持私有镜像内已锁定的归档。请自行取得匹配的商品和版本。
+* [原始商品锁](Packages/unitypackage-lock.json) 固定 23 个商品中的 33 个 UnityPackage（以 seekable `.tzst` 和未压缩 `.unitypackage` 为基准，同时保留原购包 `purchase` 摘要）。可直接使用匹配的原始 ZIP、RAR、原购 UnityPackage 或未压缩 UnityPackage，文件名和所在子目录不限。也支持本地 `.tzst` 资料库或 `booth-worker` 按内容 SHA-256 拉取。请自行取得匹配的商品和版本。
 * [创作输入清单](Packages/authoring-inputs.json) 固定中性模板、序列化资源、VPM 补丁与种子文件和导入规则。需自行提供匹配且有权使用的 `UserSettings/authoring-inputs.tar`，或在准备命令中加上 `--licensed-project $env:LICENSED_PROJECT` 读取同一版本的授权工程。
 * [拟合覆盖包](Packages/avatar-overlay.json) 包含 84 张 PNG、2 个拟合网格及元数据。使用工具生成的未压缩 TAR，不要自行改变压缩或路径。将已授权的包放在 `UserSettings/avatar-overlay.tar`，或从已完成拟合的同版本工程运行 `python -B -m Tools.UnityPackages.overlay --from-project $env:LICENSED_PROJECT`。不能用占位网格或跳过哈希来替代缺失内容。
 * 使用独立的 `UserSettings/AvatarReleaseBindings.json`，其中 `version` 为 1，`authorId` 为自己的 VRChat 用户 ID，`blueprints` 为从全部维护键到各自已有蓝图 ID 的映射。用 `python -B -m Tools.AvatarRelease.build_tests --plan` 查看键。每个蓝图需属于同一指定账号。配置不含密码。
 
 ## 准备和验证
 
-从仓库根目录执行，恢复期间关闭 Unity 和 VCC。将 `PURCHASES` 指向专门存放购买文件的本机目录。工具按文件大小和 SHA-256 查找匹配项，不跟随链接。指定该目录时，商品包缺失会中止恢复。若已备有完整镜像，也可把下方两处 `--purchases-dir $env:PURCHASES` 换成 `--booth-dir $env:BOOTH_DIR`。环境变量 `AVATAR_COMPANION_URI` 与 `AVATAR_OVERLAY_URI` 可分别指定文件来源。支持本地文件、受限 HTTPS 和使用专用 MEGAcmd 会话的受控镜像。使用本机目录时不需要上传任何内容。
+从仓库根目录执行，恢复期间关闭 Unity 和 VCC。将 `PURCHASES` 指向专门存放购买文件的本机目录。工具按文件大小和 SHA-256 查找匹配项，不跟随链接。指定该目录时，商品包缺失会中止恢复。若已备有 `.tzst` 资料库，也可把下方两处 `--purchases-dir $env:PURCHASES` 换成 `--booth-dir $env:BOOTH_DIR`。未指定本地目录时，商品包按未压缩 `.unitypackage` 的 SHA-256 从 `BOOTH_WORKER_URL` 拉取（启用 Cloudflare Access 时一并设置 `CF_ACCESS_CLIENT_ID` 和 `CF_ACCESS_CLIENT_SECRET`）。环境变量 `AVATAR_COMPANION_URI` 与 `AVATAR_OVERLAY_URI` 可分别指定文件来源，支持本地文件和受限 HTTPS。使用本机目录时不需要上传任何内容。
 
 ```powershell
 python -B -m Tools.PublicProject.prepare --preflight --purchases-dir $env:PURCHASES
@@ -62,7 +62,8 @@ python -B -m Tools.PublicProject.asset_manager --sync $env:LICENSED_PROJECT
 | --- | --- |
 | `UAM_PROJECT`、`UAM_KEY_ID`、`UAM_KEY_SECRET` | 专用云项目与仅有该项目 Asset Manager Consumer 权限的服务账号 |
 | `UAM_AGE_IDENTITY` | 单行 age 解密私钥，仅用于核验和还原锁定的创作输入与拟合文件 |
-| `MEGA_FOLDER_LINK` | 专用只读镜像会话 |
+| `BOOTH_WORKER_URL` | `booth-worker` 的 HTTPS 根地址，用于按 SHA-256 拉取未压缩 `.unitypackage` |
+| `CF_ACCESS_CLIENT_ID`、`CF_ACCESS_CLIENT_SECRET` | 若 `booth-worker` 启用了 Cloudflare Access，提供对应的 Service Token 凭据 |
 | `TRITURBO_VPM_URL`、`TRITURBO_VPM_HEADER` | 私有 VPM 列表与请求头 |
 | `AVATAR_RELEASE_BINDINGS` | 本机绑定文件的等价 JSON |
 | `UNITY_CACHE_KEY` | 单独生成的 32 字节随机密钥，以 64 位十六进制书写。缺失时只执行冷构建 |

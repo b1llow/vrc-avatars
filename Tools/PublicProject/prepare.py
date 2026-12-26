@@ -25,7 +25,8 @@ def vpm(project, check):
     if check:
         command.append("--check")
     # vrc-get uses the operator's configured public and private VPM listings.
-    hidden = {"MEGA_FOLDER_LINK", "AVATAR_RELEASE_BINDINGS", "AVATAR_COMPANION_URI", "AVATAR_OVERLAY_URI",
+    hidden = {"BOOTH_WORKER_URL", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET",
+              "AVATAR_RELEASE_BINDINGS", "AVATAR_COMPANION_URI", "AVATAR_OVERLAY_URI",
               "UNITY_CACHE_KEY", "UNITY_EMAIL", "UNITY_PASSWORD", "UNITY_SERIAL", "UNITY_LICENSING_CONFIG",
               "TRITURBO_VPM_URL", "TRITURBO_VPM_HEADER",
               "UAM_PROJECT", "UAM_KEY_ID", "UAM_KEY_SECRET", "UAM_AGE_IDENTITY"}
@@ -91,7 +92,9 @@ def main(argv=None):
     except (OSError, ValueError, TypeError, KeyError, tarfile.TarError, zipfile.BadZipFile,
             subprocess.SubprocessError) as exc:
         confidential = any(os.environ.get(key) for key in ("AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI",
-                                                           "AVATAR_RELEASE_BINDINGS", "GITHUB_ACTIONS", "UCB_BUILD_NUMBER"))
+                                                           "AVATAR_RELEASE_BINDINGS", "BOOTH_WORKER_URL",
+                                                           "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET",
+                                                           "GITHUB_ACTIONS", "UCB_BUILD_NUMBER"))
         safe = isinstance(exc, PackageError) or isinstance(exc, ValueError) and not confidential
         reason = str(exc) if safe else type(exc).__name__
         print(f"Prepare failed: {reason}", file=sys.stderr)

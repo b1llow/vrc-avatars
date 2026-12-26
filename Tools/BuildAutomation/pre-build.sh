@@ -18,5 +18,12 @@ export MSYS2_ARG_CONV_EXCL='*'
 powershell.exe -NoProfile -NonInteractive -File "$(cygpath -aw Tools/BuildAutomation/prepare.ps1)"
 
 # UBA keeps this file open. Append through Cygwin to share the existing handle.
-printf '%s\n' 'MEGA_FOLDER_LINK=' 'TRITURBO_VPM_URL=' 'TRITURBO_VPM_HEADER=' \
-    'AVATAR_RELEASE_BINDINGS=' 'AVATAR_OVERLAY_URI=' 'AVATAR_COMPANION_URI=' >> "$(cygpath -au "${DEVOPS_ENV:?Missing UBA environment file}")"
+printf '%s\n' \
+    'BOOTH_WORKER_URL=' \
+    'CF_ACCESS_CLIENT_ID=' \
+    'CF_ACCESS_CLIENT_SECRET=' \
+    'TRITURBO_VPM_URL=' \
+    'TRITURBO_VPM_HEADER=' \
+    'AVATAR_RELEASE_BINDINGS=' \
+    'AVATAR_OVERLAY_URI=' \
+    'AVATAR_COMPANION_URI=' >> "$(cygpath -au "${DEVOPS_ENV:?Missing UBA environment file}")"

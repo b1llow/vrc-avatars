@@ -15,15 +15,26 @@ class Choice:
     members: list[str]
     size: int
     digest: str
+    package_sha256: str
+    package_size: int | None = None
 
 
 def choices(source, pkg):
     # Use the format and member chain from the lock, never from a user-provided filename.
     if pkg.members and pkg.size:
-        yield Choice("unitypackage", pkg.members[-1], [], pkg.size, pkg.sha256)
+        yield Choice("unitypackage", pkg.members[-1], [], pkg.size, pkg.sha256, pkg.sha256, pkg.size)
+    if pkg.purchase:
+        orig = pkg.purchase
+        yield Choice("unitypackage", (pkg.members or [source.name])[-1], [],
+                     orig["size"], orig["sha256"], orig["sha256"], orig["size"])
+        if "container" in orig:
+            cont = orig["container"]
+            yield Choice("container", cont["members"][0], cont["members"][1:],
+                         cont["size"], cont["sha256"], orig["sha256"], orig["size"])
     if pkg.container:
-        yield Choice("container", pkg.members[0], pkg.members[1:], pkg.container["size"], pkg.container["sha256"])
-    yield Choice("archive", source.name, pkg.members, source.size, source.sha256)
+        yield Choice("container", pkg.members[0], pkg.members[1:],
+                     pkg.container["size"], pkg.container["sha256"], pkg.sha256, pkg.size)
+    yield Choice("archive", source.name, pkg.members, source.size, source.sha256, pkg.sha256, pkg.size)
 
 
 def regular(root, path):
@@ -44,8 +55,8 @@ class Match:
         if self.choice.members:
             # Revalidate the exact input before invoking a ZIP/RAR/tar reader.
             Source(self.path.as_uri(), self.choice.digest, self.choice.size).verify(self.path)
-        with archives.package(self.path, self.choice.name, self.choice.members, pkg.sha256) as path:
-            if pkg.size and path.stat().st_size != pkg.size:
+        with archives.package(self.path, self.choice.name, self.choice.members, self.choice.package_sha256) as path:
+            if self.choice.package_size and path.stat().st_size != self.choice.package_size:
                 raise ValueError("Unexpected inner UnityPackage size")
             yield path
 

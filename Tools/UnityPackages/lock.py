@@ -23,6 +23,7 @@ class Package:
     sha256: str
     size: int | None = None
     container: dict | None = None
+    purchase: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,23 @@ def read_sources(project: Path) -> dict[Source, list[Package]]:
                         or type(direct["size"]) is not int or direct["size"] <= 0):
                     raise ValueError("Invalid vendor container pin")
                 check_hash(direct["sha256"])
+            if pkg.purchase is not None:
+                orig = pkg.purchase
+                if (not isinstance(orig, dict) or not {"size", "sha256"} <= set(orig) <= {"size", "sha256", "container"}
+                        or type(orig["size"]) is not int or orig["size"] <= 0):
+                    raise ValueError("Invalid original purchase pin")
+                check_hash(orig["sha256"])
+                if "container" in orig:
+                    cont = orig["container"]
+                    if (not isinstance(cont, dict) or set(cont) != {"size", "sha256", "members"}
+                            or type(cont["size"]) is not int or cont["size"] <= 0
+                            or not isinstance(cont["members"], list) or not 2 <= len(cont["members"]) <= 8):
+                        raise ValueError("Invalid original purchase container pin")
+                    check_hash(cont["sha256"])
+                    for name in cont["members"]:
+                        relative_path(name)
+                    if not cont["members"][-1].lower().endswith(".unitypackage"):
+                        raise ValueError(f"{pkg.key}: last purchase container member must be a .unitypackage")
             if not (pkg.members or [source.name])[-1].lower().endswith(".unitypackage"):
                 raise ValueError(f"{pkg.key}: last member must be a .unitypackage")
             sources[source].append(pkg)

@@ -63,7 +63,7 @@ def products(sources, required, purchases_dir, downloads):
     unresolved = 0
     for outer, packages in sources.items():
         number = re.match(r"([0-9]+) - ", outer.name)
-        label = f"https://booth.pm/ja/items/{number[1]}" if number and outer.uri.startswith("mega://booth/") else "package"
+        label = f"https://booth.pm/ja/items/{number[1]}" if number and outer.uri.startswith("booth:///") else "package"
         status = None
         for package in packages:
             if package.key not in required:

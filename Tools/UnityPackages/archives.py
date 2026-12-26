@@ -54,6 +54,7 @@ def rar_member(archive: Path, name: str, dest: Path) -> None:
 def member(archive: Path, archive_name: str, name: str, dest: Path) -> None:
     relative_path(name)
     lower = archive_name.lower()
+    is_zstd = lower.endswith((".tzst", ".tar.zst"))
     if lower.endswith(".zip"):
         with zipfile.ZipFile(archive) as z:
             matches = [i for i in z.infolist() if i.filename == name and not i.is_dir()]
@@ -63,9 +64,9 @@ def member(archive: Path, archive_name: str, name: str, dest: Path) -> None:
                 copy_limited(src, dest)
     elif lower.endswith(".rar"):
         rar_member(archive, name, dest)
-    elif lower.endswith((".tar.zst", ".tar.gz", ".tgz", ".tar")):
+    elif is_zstd or lower.endswith((".tar.gz", ".tgz", ".tar")):
         with archive.open("rb") as raw:
-            stream = decompress(raw) if lower.endswith(".tar.zst") else nullcontext(raw)
+            stream = decompress(raw) if is_zstd else nullcontext(raw)
             with stream as source, tarfile.open(fileobj=source, mode="r|*", stream=True) as tf:
                 remaining = MAX_EXPANDED
                 for info in tf:
@@ -79,7 +80,7 @@ def member(archive: Path, archive_name: str, name: str, dest: Path) -> None:
                     with tf.extractfile(info) as src:
                         copy_limited(src, dest)
                 # Drain an external zstd process through EOF so we also see decoder errors.
-                if lower.endswith(".tar.zst"):
+                if is_zstd:
                     while source.read(1024 * 1024):
                         pass
             if not dest.exists():
@@ -115,11 +116,17 @@ def package(archive: Path, name: str, members: list[str], expected: str):
         yield current
 
 
+def is_gzip(path: Path) -> bool:
+    with path.open("rb") as probe:
+        return probe.read(2) == b"\x1f\x8b"
+
+
 def unpack(source: Path, paths: dict[str, str], scratch: Path, *, discover=False, plain_tar=False) -> set[str]:
     """Stage the selected asset/meta pairs by GUID, regardless of tar entry order."""
     remaining = MAX_EXPANDED
     seen = set()
-    with tarfile.open(source, "r|" if plain_tar else "r|gz", stream=True) as archive:
+    mode = "r|" if plain_tar or not is_gzip(source) else "r|gz"
+    with tarfile.open(source, mode, stream=True) as archive:
         for info in archive:
             remaining -= info.size
             if remaining < 0:

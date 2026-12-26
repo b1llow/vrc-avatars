@@ -1,5 +1,5 @@
 # Bootstrap disposable Windows workers. Editor installation and licensing are GitHub-only.
-param([Parameter(Mandatory)][ValidateSet('mega','vpm','editor','activate','return')] [string] $Step)
+param([Parameter(Mandatory)][ValidateSet('vpm','editor','activate','return')] [string] $Step)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -167,15 +167,6 @@ function Set-PersonalLicense([bool] $Release) {
 }
 
 switch ($Step) {
-    'mega' {
-        $setup = Join-Path $env:RUNNER_TEMP 'MEGAcmdSetup64.exe'
-        Get-PinnedTool 'https://mega.nz/MEGAcmdSetup64.exe' $setup '00fa8bba3078b85933f1be79f26a35b4273ad8aea71fb1cbf48a7b392b6e6895'
-        $process = Start-Process -FilePath $setup -ArgumentList '/S' -WindowStyle Hidden -PassThru
-        if (!$process.WaitForExit(180000) -or $process.ExitCode -ne 0) { throw 'MEGAcmd installation failed' }
-        $client = Join-Path $env:LOCALAPPDATA 'MEGAcmd/MEGAclient.exe'
-        if (!(Test-Path -LiteralPath $client -PathType Leaf)) { throw 'MEGAcmd client not found after setup' }
-        "MEGAcmd $((Get-Item -LiteralPath $client).VersionInfo.ProductVersion)"
-    }
     'vpm' {
         Write-Output 'VPM: download and verify vrc-get 1.9.3'
         $vrc = Join-Path $env:RUNNER_TEMP 'vrc-get.exe'
