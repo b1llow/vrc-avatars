@@ -73,6 +73,14 @@ public static class SelestiaOutfitVariants
         Debug.Log("SELESTIA_AVATAR_SCENES_VALID count=" + SelestiaAvatars.All.Count);
     }
 
+    [MenuItem("Selestia/Wardrobe/Validate All Avatar Scenes Including Drafts")]
+    public static void ValidateAllIncludingDrafts()
+    {
+        foreach (var definition in SelestiaAvatars.AllWithDrafts)
+            Validate(definition, definition.ScenePath);
+        Debug.Log("SELESTIA_AVATAR_SCENES_VALID_WITH_DRAFTS count=" + SelestiaAvatars.AllWithDrafts.Count);
+    }
+
     private static void Validate(SelestiaAvatar definition, string path)
     {
         string mismatch = Mismatch(definition, path);
@@ -109,12 +117,18 @@ public static class SelestiaOutfitVariants
             {
                 (SelestiaFancyHair.Root, definition.Hairstyles.Contains(SelestiaHairstyle.Fancy)),
                 (SelestiaHushHair.Root, definition.Hairstyles.Contains(SelestiaHairstyle.Hush)),
+                (SelestiaNostalgicRose.MeshRoot, definition.Wears(SelestiaAccessory.NostalgicRose)),
                 (settings + SelestiaHairAccessories.Accessories, definition.Wears(SelestiaAccessory.Headwear)),
                 (settings + ModularSkinModule.MenuName, definition.Has(AvatarModules.Skins)),
                 (ModularNadeModule.ModuleName, definition.Has(AvatarModules.Nade))
             };
             foreach (var (name, expected) in features)
                 if ((root.transform.Find(name) != null) != expected) return (expected ? "missing " : "unexpected ") + name;
+            if (definition.Wears(SelestiaAccessory.NostalgicRose))
+            {
+                try { SelestiaNostalgicRose.Validate(root, definition.IncludesStock); }
+                catch (InvalidDataException ex) { return ex.Message; }
+            }
             if ((ModularFlightModule.FindRig(root.transform) != null) != definition.Has(AvatarModules.Flight))
                 return "the flight rig does not match the definition";
             if ((root.GetComponent<MAToBlendTreePro>() != null) != definition.Has(AvatarModules.WindowsOptimization))
@@ -154,6 +168,14 @@ public static class SelestiaOutfitVariants
     {
         if (!Names.ContainsKey(key) || EditorApplication.isPlayingOrWillChangePlaymode)
             throw new InvalidOperationException("Invalid avatar or editor mode");
+        RequireSavedScenes(requirePaths: false);
+        Prepare(SelestiaAvatars.For(key), activate: true);
+    }
+
+    public static void PrepareDraft(string key)
+    {
+        if (!SelestiaAvatars.IsDraft(key) || EditorApplication.isPlayingOrWillChangePlaymode)
+            throw new InvalidOperationException("Invalid draft avatar or editor mode");
         RequireSavedScenes(requirePaths: false);
         Prepare(SelestiaAvatars.For(key), activate: true);
     }

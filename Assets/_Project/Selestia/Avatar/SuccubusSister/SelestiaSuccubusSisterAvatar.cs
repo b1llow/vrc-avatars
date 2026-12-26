@@ -5,6 +5,6 @@ internal static partial class SelestiaAvatars
         outfits: new[] { new SelestiaOutfit("SuccubusSister") },
         hair: StandardHair,
         defaultHair: SelestiaHairstyle.Stock,
-        accessories: new[] { SelestiaAccessory.Headwear },
+        accessories: new[] { SelestiaAccessory.Headwear, SelestiaAccessory.NostalgicRose },
         modules: Tracked);
 }

@@ -17,7 +17,8 @@ internal sealed class SelestiaOutfit
         { "LilithVice", "Assets/'Edge Mode'/Lilith Vice/" },
         { "Chromium", "Assets/_Velvet Sky/Chromium/" },
         { "GeneiWaso", "Assets/EXTENSION CLOTHING/幻影和装 - 月華ノ蛇艶 Gekkano Jaen/" },
-        { "VelvetCurse", "Assets/EDEN Oasis/23_Velvet_Curse/" }
+        { "VelvetCurse", "Assets/EDEN Oasis/23_Velvet_Curse/" },
+        { "DanzaiSailor", "Assets/EXTENSION CLOTHING/断罪セーラー/" }
     };
 
     internal string Key { get; }

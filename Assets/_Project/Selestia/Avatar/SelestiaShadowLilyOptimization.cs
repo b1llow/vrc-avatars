@@ -53,9 +53,12 @@ public static class SelestiaShadowLilyOptimization
             SelestiaHairAccessories.HaloObject, SelestiaFancyHair.Root, SelestiaHushHair.Root, ModularFlightBroom.AnchorName, ModularFlightBroom.BroomName
         };
         var hush = avatar.transform.Find(SelestiaHushHair.Root);
+        var rose = avatar.transform.Find(SelestiaNostalgicRose.MeshRoot);
         var preserve = SelestiaHairSetup.GetHairRenderers(avatar).Select(renderer => renderer.gameObject)
             .Concat((hush ? hush.GetComponentsInChildren<SkinnedMeshRenderer>(true) : Array.Empty<SkinnedMeshRenderer>())
                 .Select(renderer => renderer.gameObject))
+            .Concat(rose ? rose.GetComponentsInChildren<Renderer>(true).Select(renderer => renderer.gameObject)
+                .Append(rose.gameObject) : Enumerable.Empty<GameObject>())
             .Concat(outfitRoots.SelectMany(outfit => outfit.GetComponentsInChildren<Renderer>(true))
                 .Select(renderer => renderer.gameObject))
             .Concat(outfitRoots.Select(outfit => outfit.gameObject))

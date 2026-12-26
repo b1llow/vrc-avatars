@@ -28,6 +28,9 @@ internal static class SelestiaWardrobeModules
             case "GeneiWaso":
                 outfit = SelestiaBoothInteractive.Install(source, key, folder);
                 break;
+            case "DanzaiSailor":
+                outfit = SelestiaDanzaiSailorFit.Install(source, folder);
+                break;
             default:
                 outfit = SelestiaBoothClassic.Install(source, key, folder);
                 break;
