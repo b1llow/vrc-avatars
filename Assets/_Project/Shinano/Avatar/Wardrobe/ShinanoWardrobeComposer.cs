@@ -167,6 +167,7 @@ internal static class ShinanoWardrobeComposer
                     ?? throw new FileNotFoundException("Missing outfit prefab: " + fit.PrefabPath);
                 var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, wrapper.transform);
                 StripHeavyVendorModules(instance);
+                PruneMinorAccessoryPhysBones(instance);
                 EnsureMergeArmature(root, instance.transform);
                 SyncBodyShapes(root, instance.transform);
             }
@@ -180,6 +181,9 @@ internal static class ShinanoWardrobeComposer
 
         ShinanoBasePlugins.ApplyLacSettings(root, optimized: true);
         ShinanoBasePlugins.UpdateOptimizationPreserveList(root);
+        var optimizer = ModularBuildOptimization.RequireTraceAndOptimize(root);
+        ModularBuildOptimization.SetOptimizePhysBone(optimizer, true);
+        ModularRigUtility.RecordPrefabModification(optimizer);
     }
 
     private static void InstallSharedControls(GameObject root, ShinanoOutfitContext anchor, IReadOnlyList<GameObject> wrappers)
@@ -340,6 +344,41 @@ internal static class ShinanoWardrobeComposer
             if (t && (t.name == "Gekkano Jaen Gimmick" || t.name.IndexOf("HandItem", StringComparison.OrdinalIgnoreCase) >= 0))
                 Object.DestroyImmediate(t.gameObject);
         }
+    }
+
+    // Keeps the combined 8-outfit wardrobe under VRChat's 256 VRCPhysBone ceiling by removing only minor
+    // secondary accessory PhysBones (chains, charms, earrings, tassels, small ribbons, cuffs, bangles, rings,
+    // bags, belts, bandages, hat strings). Primary skirt, dress, sleeve, hair, chest, ear, tail, and obi
+    // PhysBones remain untouched. Single-outfit scenes never call this helper.
+    private static readonly string[] MinorPhysBoneTokens =
+    {
+        "Earring", "Ear Ring", "Chain", "Charm", "Tassel", "Chem",
+        "Bungle", "Bangle", "Leg Band", "Head Acc", "Mask Root",
+        "Cuffs", "Bandage", "Gantai", "Harness Spine Ring", "Lead",
+        "JacketACC", "ShoesACC", "Glove", "Belt", "ShoeBag", "OuterBag", "Bag",
+        "Hat_ribbon", "Hat_String", "Neck_Ribbon", "Ribbon_Frill", "Ribbon_Waist",
+        "Leg Ribbon", "Head Accessory Ribbon", "Chest Ribbon", "Upper leg Ribbon",
+        "Foot Wing", "ACC 1", "ACC 2", "ACC 3", "ACC 4", "ACC 5"
+    };
+
+    private static void PruneMinorAccessoryPhysBones(GameObject outfit)
+    {
+        var candidates = outfit.GetComponentsInChildren<VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone>(true)
+            .Where(pb =>
+            {
+                string name = pb.name;
+                if (name.IndexOf("Skirt", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    name.IndexOf("Chain", StringComparison.OrdinalIgnoreCase) < 0)
+                    return false;
+                if (string.Equals(name, "Ribbon", StringComparison.OrdinalIgnoreCase)) return true;
+                return MinorPhysBoneTokens.Any(tok => name.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0);
+            }).ToArray();
+        if (candidates.Length == 0) return;
+        if (PrefabUtility.IsPartOfPrefabInstance(outfit))
+            PrefabUtility.UnpackPrefabInstance(outfit, PrefabUnpackMode.OutermostRoot, InteractionMode.AutomatedAction);
+        foreach (var pb in candidates)
+            UnityEngine.Object.DestroyImmediate(pb);
+        Debug.Log($"WARDROBE_PRUNED_PB {outfit.name}: removed {candidates.Length} minor accessory PhysBones");
     }
 
     private static void EnsureMergeArmature(GameObject avatar, Transform outfit)

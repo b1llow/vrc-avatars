@@ -82,9 +82,9 @@ public sealed class SelestiaUnboundLocalTest : IVRCSDKBuildRequestedCallback
         Sources.Clear();
         if (type != VRCSDKRequestedBuildType.Avatar || VRC_SdkBuilder.ActiveBuildType != VRC_SdkBuilder.BuildType.Test)
             return true;
-        foreach (var key in SelestiaOutfitVariants.Names.Keys.Where(key => key != "Original"))
+        foreach (var key in SelestiaAvatars.AllWithDrafts.Select(d => d.Key).Where(key => key != "Original"))
         {
-            var scene = SceneManager.GetSceneByPath(SelestiaOutfitVariants.ScenePath(key));
+            var scene = SceneManager.GetSceneByPath(SelestiaAvatars.For(key).ScenePath);
             if (!scene.IsValid() || !scene.isLoaded) continue;
             var avatars = scene.GetRootGameObjects().Where(root => root.TryGetComponent<VRCAvatarDescriptor>(out _)).ToArray();
             if (avatars.Length == 1 && avatars[0].TryGetComponent<PipelineManager>(out var source) &&

@@ -29,19 +29,14 @@ internal sealed class ShinanoShadowLilyOutfit : ShinanoBoothOutfitBase
     protected override void BuildPartMenu(ShinanoOutfitContext context, Transform outfit,
         Transform controls, ModularAvatarParameters parameters, VRCExpressionsMenu target)
     {
-        if (PrefabUtility.IsPartOfPrefabInstance(outfit.gameObject))
-            PrefabUtility.UnpackPrefabInstance(outfit.gameObject, PrefabUnpackMode.OutermostRoot, InteractionMode.AutomatedAction);
-
         var jacketNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Jacket", "Jacket Acc", "ArmBelt" };
-        var jacketToggle = outfit.GetComponentsInChildren<ModularAvatarObjectToggle>(true)
-            .FirstOrDefault(t => t.name == "Jacket_OFF");
-        if (jacketToggle)
+        // Keep the vendor prefab instance intact (do not unpack) so CheckFittedPrefabs succeeds.
+        // Disable the vendor Jacket_OFF toggle if present and install a clean 外套 toggle under controls.
+        foreach (var toggle in outfit.GetComponentsInChildren<ModularAvatarObjectToggle>(true)
+            .Where(t => t.name == "Jacket_OFF"))
         {
-            jacketToggle.transform.SetParent(controls, false);
-            jacketToggle.name = "外套";
-            var item = jacketToggle.GetComponent<ModularAvatarMenuItem>();
-            if (item != null && item.Control != null) item.Control.name = "外套";
-            EditorUtility.SetDirty(jacketToggle);
+            toggle.gameObject.SetActive(false);
+            ModularRigUtility.RecordPrefabModification(toggle.gameObject);
         }
 
         var meshes = DiscoverSkinnedMeshes(outfit);
@@ -52,11 +47,8 @@ internal sealed class ShinanoShadowLilyOutfit : ShinanoBoothOutfitBase
         var others = meshes.Where(m => !jacketNames.Contains(m.name) && !grouped.Contains(m.gameObject))
             .Select(m => m.gameObject).ToArray();
 
-        if (!jacketToggle)
-        {
-            var jacket = meshes.Where(m => jacketNames.Contains(m.name)).Select(m => m.gameObject).ToArray();
-            if (jacket.Length > 0) AddPartToggle(controls, parameters, "外套", PartParam("Outer"), jacket);
-        }
+        var jacket = meshes.Where(m => jacketNames.Contains(m.name)).Select(m => m.gameObject).ToArray();
+        if (jacket.Length > 0) AddPartToggle(controls, parameters, "外套", PartParam("Outer"), jacket);
         if (upper.Length > 0)
             AddPartToggle(controls, parameters, "上衣", PartParam("Top"), upper, context.UndergarmentFallbacks(true));
         if (lower.Length > 0)

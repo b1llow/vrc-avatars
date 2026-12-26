@@ -90,7 +90,19 @@ internal sealed class ShinanoHoukagoDistortionOutfit : ShinanoBoothOutfitBase
     internal override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
     {
         var prefabs = VariantPaths.Take(Math.Max(2, maxColors)).Select(LoadPrefab).ToArray();
-        return ModularPaletteBuilder.SlotsFromVariants(outfit, prefabs);
+        var targets = outfit.GetComponentsInChildren<Renderer>(true)
+            .Where(r => r is MeshRenderer || r is SkinnedMeshRenderer)
+            .Where(r => !HasAncestorNamed(r.transform, "HandItem") && !HasAncestorNamed(r.transform, "Gimmick"))
+            .ToArray();
+        var maps = prefabs.Select(v => ModularPaletteBuilder.MapByPath(outfit, v, targets)).ToArray();
+        return ModularPaletteBuilder.ChangingSlots(maps, outfit.name);
+    }
+
+    private static bool HasAncestorNamed(Transform t, string name)
+    {
+        for (var cur = t; cur; cur = cur.parent)
+            if (string.Equals(cur.name, name, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     private static bool NarrowClothChangeWidths(Transform outfit)

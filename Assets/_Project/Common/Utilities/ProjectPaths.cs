@@ -18,6 +18,11 @@ internal static class ProjectPaths
         if (slash < 0) throw new ArgumentException("Expected an asset folder: " + path, nameof(path));
         string parent = path.Substring(0, slash);
         EnsureFolder(parent);
+        if (Directory.Exists(path))
+        {
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            if (AssetDatabase.IsValidFolder(path)) return;
+        }
         AssetDatabase.CreateFolder(parent, path.Substring(slash + 1));
     }
 

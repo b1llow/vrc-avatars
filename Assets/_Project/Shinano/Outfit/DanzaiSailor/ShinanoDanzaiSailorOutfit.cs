@@ -14,6 +14,11 @@ internal sealed class ShinanoDanzaiSailorOutfit : ShinanoBoothOutfitBase
     internal static readonly ShinanoDanzaiSailorOutfit Instance = new ShinanoDanzaiSailorOutfit();
 
     private const string MaterialFolder = "Assets/EXTENSION CLOTHING/断罪セーラー/Material Pack/Material/";
+    private const string SailorFolder = MaterialFolder + "_Sailor Material/";
+    private const string HarnessFolder = MaterialFolder + "_Harness Material/";
+    private const string LegsFolder = MaterialFolder + "_Tights Socks Shorts Shoe Material/";
+    private const string EyepatchFolder = MaterialFolder + "_Eey Patch Material/";
+    private const string BandageFolder = MaterialFolder + "_Bandage Material/";
     private const string AccessoriesPaletteMenu = "配饰配色";
 
     private static readonly string[] SailorMatNames =
@@ -66,14 +71,14 @@ internal sealed class ShinanoDanzaiSailorOutfit : ShinanoBoothOutfitBase
             .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer)
             .ToArray();
 
-        var mainSlots = RoleSlots(renderers, SailorMatNames, "DanzaiSailor Main");
+        var mainSlots = RoleSlots(renderers, SailorFolder, SailorMatNames, "DanzaiSailor Main");
         if (mainSlots.Count > 0)
             InstallIntPalette(controls, parameters, "SV_DanzaiSailor_Color", SailorMatNames, mainSlots, PaletteMenu, bitWidth: 5);
 
-        var accSlotsB = RoleSlots(renderers, HarnessMatNames, "DanzaiSailor Harness");
-        var accSlotsC = RoleSlots(renderers, LegsMatNames, "DanzaiSailor Legs");
-        var accSlotsG = RoleSlots(renderers, EyepatchMatNames, "DanzaiSailor Eyepatch");
-        var accSlotsH = RoleSlots(renderers, BandageMatNames, "DanzaiSailor Bandage");
+        var accSlotsB = RoleSlots(renderers, HarnessFolder, HarnessMatNames, "DanzaiSailor Harness");
+        var accSlotsC = RoleSlots(renderers, LegsFolder, LegsMatNames, "DanzaiSailor Legs");
+        var accSlotsG = RoleSlots(renderers, EyepatchFolder, EyepatchMatNames, "DanzaiSailor Eyepatch");
+        var accSlotsH = RoleSlots(renderers, BandageFolder, BandageMatNames, "DanzaiSailor Bandage");
         if (accSlotsB.Count == 0 && accSlotsC.Count == 0 && accSlotsG.Count == 0 && accSlotsH.Count == 0) return;
 
         var accMenu = ModularMenuBuilder.Submenu(controls, AccessoriesPaletteMenu).transform;
@@ -93,14 +98,14 @@ internal sealed class ShinanoDanzaiSailorOutfit : ShinanoBoothOutfitBase
         var renderers = outfit.GetComponentsInChildren<Renderer>(true)
             .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer)
             .ToArray();
-        return RoleSlots(renderers, names, "DanzaiSailor Wardrobe");
+        return RoleSlots(renderers, SailorFolder, names, "DanzaiSailor Wardrobe");
     }
 
     private static List<ModularPaletteBuilder.PaletteSlot> RoleSlots(IReadOnlyList<Renderer> renderers,
-        IReadOnlyList<string> matNames, string label)
+        string folder, IReadOnlyList<string> matNames, string label)
     {
         var materials = matNames.Select(name =>
-            AssetDatabase.LoadAssetAtPath<Material>(MaterialFolder + name + ".mat")).ToArray();
+            AssetDatabase.LoadAssetAtPath<Material>(folder + name + ".mat")).ToArray();
         if (materials.Any(m => !m)) return new List<ModularPaletteBuilder.PaletteSlot>();
         var defaultMat = materials[0];
         var matching = renderers.Where(r => r.sharedMaterials.Contains(defaultMat)).ToArray();

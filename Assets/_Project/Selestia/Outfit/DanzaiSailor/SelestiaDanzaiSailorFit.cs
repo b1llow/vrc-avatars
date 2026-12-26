@@ -59,7 +59,7 @@ internal static class SelestiaDanzaiSailorFit
             module.FitBody(shoeLabel, body, "Foot_hill");
 
         // Main Sailor theme palette (17 entries, 5-bit saved Int).
-        var mainFiles = MainThemeOrder.Select(i => Materials + "A " + i + ".mat").ToArray();
+        var mainFiles = MainThemeOrder.Select(i => Materials + "_Sailor Material/A " + i + ".mat").ToArray();
         var mainLabels = MainThemeOrder.Select(i => i == 2 ? "默认 (A 2)" : "A " + i).ToArray();
         AddRolePalette(module.Menu.transform, parameters, renderers,
             "配色", "SV_DanzaiSailor_Color", 5, mainFiles, mainLabels);
@@ -68,19 +68,19 @@ internal static class SelestiaDanzaiSailorFit
         var accessoryRoot = ModularMenuBuilder.Submenu(module.Menu.transform, AccessoryMenu).transform;
         AddRolePalette(accessoryRoot, parameters, renderers,
             "绑带", "SV_DanzaiSailor_Harness", 2,
-            new[] { Materials + "B Black.mat", Materials + "B White.mat", Materials + "B Pastel.mat" },
+            new[] { Materials + "_Harness Material/B Black.mat", Materials + "_Harness Material/B White.mat", Materials + "_Harness Material/B Pastel.mat" },
             new[] { "黑色", "白色", "马卡龙" }, optional: true);
         AddRolePalette(accessoryRoot, parameters, renderers,
             "袜子/鞋子", "SV_DanzaiSailor_Legs", 2,
-            new[] { Materials + "C Black.mat", Materials + "C Black 2.mat", Materials + "C White.mat" },
+            new[] { Materials + "_Tights Socks Shorts Shoe Material/C Black.mat", Materials + "_Tights Socks Shorts Shoe Material/C Black 2.mat", Materials + "_Tights Socks Shorts Shoe Material/C White.mat" },
             new[] { "黑色", "黑色 2", "白色" }, optional: true);
         AddRolePalette(accessoryRoot, parameters, renderers,
             "眼罩", "SV_DanzaiSailor_Eyepatch", 1,
-            new[] { Materials + "G White.mat", Materials + "G Black.mat" },
+            new[] { Materials + "_Eey Patch Material/G White.mat", Materials + "_Eey Patch Material/G Black.mat" },
             new[] { "白色", "黑色" }, optional: true);
         AddRolePalette(accessoryRoot, parameters, renderers,
             "绷带", "SV_DanzaiSailor_Bandage", 1,
-            new[] { Materials + "H White.mat", Materials + "H Black.mat" },
+            new[] { Materials + "_Bandage Material/H White.mat", Materials + "_Bandage Material/H Black.mat" },
             new[] { "白色", "黑色" }, optional: true);
 
         module.FinishReset(reset);
