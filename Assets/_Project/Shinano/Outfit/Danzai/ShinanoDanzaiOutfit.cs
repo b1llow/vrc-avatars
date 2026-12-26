@@ -92,6 +92,10 @@ internal sealed class ShinanoDanzaiOutfit : IShinanoOutfit
         context.Avatar.transform.Find(PartsMenu + "/" + Controls) ??
         throw new InvalidDataException("Missing clothing parts controls on " + context.Avatar.name);
 
+    public void ApplySceneFit(ShinanoOutfitContext context)
+    {
+    }
+
     public void ValidateOutfit(ShinanoOutfitContext context)
     {
         ValidateColors(context.Avatar);

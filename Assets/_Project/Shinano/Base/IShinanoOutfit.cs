@@ -11,6 +11,7 @@ internal interface IShinanoOutfit
     string RootName { get; }
     bool InstallOutfit(ShinanoOutfitContext context);
     bool UpgradeOutfit(ShinanoOutfitContext context);
+    void ApplySceneFit(ShinanoOutfitContext context);
     void ValidateOutfit(ShinanoOutfitContext context);
     Transform PartControls(ShinanoOutfitContext context);
 }

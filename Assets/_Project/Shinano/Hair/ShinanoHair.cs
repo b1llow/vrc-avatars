@@ -79,8 +79,9 @@ public static class ShinanoHair
     {
         if (avatar.transform.Find(Menu))
         {
+            bool synced = SyncStyles(avatar, styles, initial, includeGhosts);
             Validate(avatar, styles, initial, includeGhosts);
-            return false;
+            return synced;
         }
         var stock = StockHair(avatar);
         var armature = ModularRigUtility.Armature(avatar);
@@ -360,6 +361,103 @@ public static class ShinanoHair
         }
         if (AssetDatabase.LoadAllAssetsAtPath(PaletteControllerPath).OfType<AnimationClip>().Any())
             throw new InvalidDataException("Unused palette clips remain in " + PaletteControllerPath);
+    }
+
+    // Removes hairstyles dropped from an avatar definition (for example Layered Hush Cut), removes their palette
+    // submenus and parameter declarations, and switches the style controller to match the remaining styles.
+    internal static bool SyncStyles(GameObject avatar, IReadOnlyList<Style> styles, Style initial, bool includeGhosts)
+    {
+        var hairMenu = avatar.transform.Find(Menu);
+        if (!hairMenu) return false;
+        var paletteModule = avatar.transform.Find(PaletteModule);
+        var parameters = paletteModule ? paletteModule.GetComponent<ModularAvatarParameters>() : null;
+        bool changed = false;
+
+        foreach (Style style in Enum.GetValues(typeof(Style)))
+        {
+            if (styles.Contains(style)) continue;
+            if (style == Style.Pop)
+            {
+                var pop = avatar.transform.Cast<Transform>().SingleOrDefault(child =>
+                    PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(child.gameObject) == PrefabPath);
+                if (pop)
+                {
+                    Object.DestroyImmediate(pop.gameObject);
+                    changed = true;
+                }
+            }
+            else if (style != Style.Stock)
+            {
+                var extra = avatar.transform.Find(Labels[(int)style]);
+                if (extra)
+                {
+                    Object.DestroyImmediate(extra.gameObject);
+                    changed = true;
+                }
+            }
+            var submenu = hairMenu.Find(Labels[(int)style]);
+            if (submenu)
+            {
+                Object.DestroyImmediate(submenu.gameObject);
+                changed = true;
+            }
+            if (parameters)
+            {
+                int removed = parameters.parameters.RemoveAll(p => p.nameOrPrefix == ColorParameters[(int)style]);
+                if (removed > 0)
+                {
+                    ModularRigUtility.RecordPrefabModification(parameters);
+                    changed = true;
+                }
+            }
+        }
+
+        // Ensure remaining stock/extra hair visibility matches initial when upgrading.
+        var stock = StockHair(avatar);
+        foreach (var renderer in stock)
+        {
+            if (renderer.enabled == (initial == Style.Stock)) continue;
+            renderer.enabled = initial == Style.Stock;
+            ModularRigUtility.RecordPrefabModification(renderer);
+            changed = true;
+        }
+        var roots = new Dictionary<Style, GameObject>();
+        foreach (var style in styles.Where(style => style != Style.Stock))
+        {
+            var found = style == Style.Pop
+                ? avatar.transform.Cast<Transform>().SingleOrDefault(child =>
+                    PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(child.gameObject) == PrefabPath)
+                : avatar.transform.Find(Labels[(int)style]);
+            if (!found) continue;
+            roots.Add(style, found.gameObject);
+            if (found.gameObject.activeSelf != (style == initial))
+            {
+                found.gameObject.SetActive(style == initial);
+                ModularRigUtility.RecordPrefabModification(found.gameObject);
+                changed = true;
+            }
+            if (style == Style.Pop)
+            {
+                foreach (string part in new[] { GhostRenderer, GhostStrands })
+                    changed |= ModularRigUtility.SetStockPartExcluded(found.gameObject, part, !includeGhosts);
+            }
+        }
+
+        string controllerPath = StyleController(styles, initial);
+        var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath);
+        if (!controller && roots.Count == styles.Count(style => style != Style.Stock))
+        {
+            controller = BuildController(avatar, stock, roots, styles, initial, controllerPath);
+            changed = true;
+        }
+        var merge = hairMenu.GetComponent<ModularAvatarMergeAnimator>();
+        if (merge && controller && merge.animator != controller)
+        {
+            merge.animator = controller;
+            ModularRigUtility.RecordPrefabModification(merge);
+            changed = true;
+        }
+        return changed;
     }
 
     // Converts the palettes of an existing avatar to Material Setter rules on their menu items, in place.

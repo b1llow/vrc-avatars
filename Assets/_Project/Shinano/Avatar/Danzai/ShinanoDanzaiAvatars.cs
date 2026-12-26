@@ -21,7 +21,7 @@ internal static class ShinanoDanzaiAvatars
     private const string Bundle = "Shinano-Danzai-Necropolis";
     private const AvatarModules Standard = ShinanoBasePlugins.Standard;
     private static readonly IShinanoOutfit[] Clothes = { ShinanoDanzaiOutfit.Instance };
-    private static readonly ShinanoHair.Style[] Hair = { Pop, Stock, Hush, Fancy };
+    private static readonly ShinanoHair.Style[] Hair = { Pop, Stock, Fancy };
     private static readonly ShinanoAccessory[] Accessories = { PopHairGhosts, NostalgicRose };
 
     internal static readonly ShinanoAvatar Ordinary = new ShinanoAvatar("ShinanoDanzai",

@@ -1,0 +1,419 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using nadena.dev.modular_avatar.core;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using VRC.Core;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Avatars.ScriptableObjects;
+using VRC.SDKBase;
+using Control = VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control;
+using Object = UnityEngine.Object;
+
+// Composes the All-8 Shinano combined wardrobe using a Shared-Slot Architecture:
+//   Shinano/WardrobeOutfit (3-bit saved Int, 0..7 mutual exclusion)
+//   Shinano/WardrobeColor  (5-bit saved Int, locally reset to 0 on outfit switch)
+//   5 shared synced Bools  (Outer, Top, Bottom, Shoes, Accessories)
+// Heavy per-outfit vendor gimmicks and animators are omitted in this scene (kept in single-outfit scenes).
+internal static class ShinanoWardrobeComposer
+{
+    internal const string WardrobeRootName = "Wardrobe";
+    internal const string PartsMenu = "衣服部件";
+    internal const string ControlsName = "Controls";
+    internal const string OutfitParam = "Shinano/WardrobeOutfit";
+    internal const string ColorParam = "Shinano/WardrobeColor";
+    internal const string OuterParam = "Shinano/Wardrobe/Outer";
+    internal const string TopParam = "Shinano/Wardrobe/Top";
+    internal const string BottomParam = "Shinano/Wardrobe/Bottom";
+    internal const string ShoesParam = "Shinano/Wardrobe/Shoes";
+    internal const string AccessoriesParam = "Shinano/Wardrobe/Accessories";
+
+    private const string PartsAssetPath = ShinanoWardrobeAvatars.Folder + "/Wardrobe Menu.asset";
+    private const string ControllerPath = ShinanoWardrobeAvatars.Folder + "/Wardrobe Switch.controller";
+    private const string OutfitMenuLabel = "切换服装";
+    private const string ColorMenuLabel = "服装配色";
+
+    private static readonly ShinanoHair.Style[] Hair = { ShinanoHair.Style.Pop, ShinanoHair.Style.Stock, ShinanoHair.Style.Fancy };
+
+    internal static readonly IShinanoOutfit[] Outfits =
+    {
+        ShinanoDanzaiOutfit.Instance,
+        ShinanoDanzaiSailorOutfit.Instance,
+        ShinanoHoukagoDistortionOutfit.Instance,
+        ShinanoShadowLilyOutfit.Instance,
+        ShinanoLilithViceOutfit.Instance,
+        ShinanoChromiumOutfit.Instance,
+        ShinanoGeneiWasoOutfit.Instance,
+        ShinanoVelvetCurseOutfit.Instance
+    };
+
+    private static readonly string[] OutfitLabels =
+    {
+        "断罪死都", "断罪水手服", "放课后失真", "影百合", "莉莉丝恶习", "铬合金", "幻影和装", "天鹅绒诅咒"
+    };
+
+    private static readonly string[] ColorLabels =
+    {
+        "默认配色", "切换配色"
+    };
+
+    internal static async Task PrepareAsync()
+    {
+        ProjectPaths.RequireSavedScenes(false, "preparing Shinano Wardrobe");
+        ProjectPaths.EnsureFolder(ShinanoWardrobeAvatars.Folder);
+
+        GameObject root;
+        Scene scene;
+        if (File.Exists(ShinanoWardrobeAvatars.ScenePath))
+        {
+            scene = EditorSceneManager.OpenScene(ShinanoWardrobeAvatars.ScenePath);
+            root = FindAvatar(scene);
+        }
+        else
+        {
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var body = AssetDatabase.LoadAssetAtPath<GameObject>(ShinanoBasePlugins.Prefab)
+                ?? throw new FileNotFoundException("Missing Shinano base prefab", ShinanoBasePlugins.Prefab);
+            root = (GameObject)PrefabUtility.InstantiatePrefab(body, scene);
+            root.name = ShinanoWardrobeAvatars.AvatarName;
+            var manager = root.GetComponent<PipelineManager>();
+            manager.blueprintId = "";
+            ModularRigUtility.RecordPrefabModification(root);
+            ModularRigUtility.RecordPrefabModification(manager);
+            foreach (bool upper in new[] { true, false })
+            {
+                var stock = root.transform.Find(ShinanoOutfitContext.StockUndergarmentName(upper)).gameObject;
+                stock.SetActive(false);
+                ModularRigUtility.RecordPrefabModification(stock);
+            }
+            ShinanoBasePlugins.Apply(root, ShinanoBasePlugins.Standard);
+        }
+
+        InstallAll(root);
+        await AvatarReleasePipeline.Builder(root);
+        await Task.Delay(250);
+        if (!scene.isLoaded || SceneManager.GetActiveScene() != scene || !root)
+            throw new InvalidOperationException("The Shinano Wardrobe scene was closed during setup.");
+
+        ApplyOutfitSceneFits(root);
+        ModularRigUtility.NormalizeObjectReferences(root);
+        ModularRigUtility.RecordPrefabInstanceTree(root, onlyDirty: true);
+        ValidateSource(root);
+
+        if (!EditorSceneManager.SaveScene(scene, ShinanoWardrobeAvatars.ScenePath))
+            throw new IOException("Could not save " + ShinanoWardrobeAvatars.ScenePath);
+    }
+
+    internal static async Task<string> BuildWindowsAsync()
+    {
+        await PrepareAsync();
+        var avatar = FindAvatar(SceneManager.GetActiveScene());
+        Directory.CreateDirectory(ShinanoWardrobeAvatars.OutputDirectory);
+        string cover = ShinanoWardrobeAvatars.OutputDirectory + "/source-preview.png";
+        File.WriteAllBytes(cover, AvatarPreviewCapture.CaptureOutfitCover(avatar, ShinanoBasePlugins.BodyRenderer));
+        string blueprint = avatar.GetComponent<PipelineManager>().blueprintId;
+        await AvatarReleasePipeline.TestAsync(new AvatarReleaseTarget
+        {
+            Key = ShinanoWardrobeAvatars.Key,
+            Name = ShinanoWardrobeAvatars.AvatarName,
+            RootName = ShinanoWardrobeAvatars.AvatarName,
+            ScenePath = ShinanoWardrobeAvatars.ScenePath,
+            CoverPath = cover,
+            CreateNew = string.IsNullOrEmpty(blueprint),
+            BlueprintId = blueprint,
+            ValidateSource = ValidateSource,
+            ValidateBundle = CheckBundle
+        });
+        ShinanoPreview.Render(ShinanoWardrobeAvatars.BundlePath, ShinanoWardrobeAvatars.OutputDirectory);
+        return "SHINANO_WARDROBE_LOCAL_VERIFIED";
+    }
+
+    private static GameObject FindAvatar(Scene scene) => scene.GetRootGameObjects()
+        .Single(root => root.name == ShinanoWardrobeAvatars.AvatarName && root.GetComponent<VRCAvatarDescriptor>());
+
+    private static void InstallAll(GameObject root)
+    {
+        ShinanoHair.Install(root, Hair, ShinanoHair.Style.Pop, includeGhosts: true);
+        ShinanoSkins.Install(root, nsfw: false);
+        ShinanoFaceTracking.Install(root);
+        ShinanoBasePlugins.FitParameters(root, ShinanoBasePlugins.Standard, compact: true);
+
+        var anchor = new ShinanoOutfitContext(WardrobeAnchor.Instance, root,
+            upper =>
+            {
+                var rig = root.transform.Find(ShinanoNostalgicRose.MeshRoot);
+                return rig ? ShinanoNostalgicRose.Fallbacks(rig, upper) : Array.Empty<GameObject>();
+            });
+        ShinanoNostalgicRose.InstallRig(anchor);
+
+        var wardrobe = ModularMenuBuilder.EnsureChild(root.transform, WardrobeRootName);
+        var wrappers = new GameObject[Outfits.Length];
+        for (int i = 0; i < Outfits.Length; i++)
+        {
+            var fit = Outfits[i];
+            var existing = wardrobe.Find(fit.Key);
+            GameObject wrapper;
+            if (existing) wrapper = existing.gameObject;
+            else
+            {
+                wrapper = ModularMenuBuilder.Child(wardrobe, fit.Key);
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(fit.PrefabPath)
+                    ?? throw new FileNotFoundException("Missing outfit prefab: " + fit.PrefabPath);
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, wrapper.transform);
+                StripHeavyVendorModules(instance);
+                EnsureMergeArmature(root, instance.transform);
+                SyncBodyShapes(root, instance.transform);
+            }
+            wrapper.SetActive(i == 0);
+            wrappers[i] = wrapper;
+        }
+
+        InstallSharedControls(root, anchor, wrappers);
+        ShinanoHair.InstallPopHairGhostToggle(root, anchor.PartControls, anchor.PartControls.GetComponent<ModularAvatarParameters>());
+        ShinanoNostalgicRose.InstallMenu(anchor, anchor.PartControls);
+
+        ShinanoBasePlugins.ApplyLacSettings(root, optimized: true);
+        ShinanoBasePlugins.UpdateOptimizationPreserveList(root);
+    }
+
+    private static void InstallSharedControls(GameObject root, ShinanoOutfitContext anchor, IReadOnlyList<GameObject> wrappers)
+    {
+        if (root.transform.Find(PartsMenu)) return;
+
+        var target = ModularMenuBuilder.LoadOrCreateMenu(PartsAssetPath, clear: true);
+        var menuRoot = ModularMenuBuilder.AssetSubmenu(root.transform, PartsMenu, target);
+        menuRoot.gameObject.AddComponent<ModularAvatarMenuInstaller>();
+
+        var controls = ModularMenuBuilder.Child(menuRoot.transform, ControlsName);
+        controls.AddComponent<ModularAvatarMenuInstaller>().installTargetMenu = target;
+        controls.AddComponent<ModularAvatarMenuGroup>();
+        var parameters = controls.AddComponent<ModularAvatarParameters>();
+
+        parameters.parameters.Add(ModularMenuBuilder.SavedInt(OutfitParam, 3, 0));
+        parameters.parameters.Add(ModularMenuBuilder.SavedInt(ColorParam, 5, 0));
+
+        // 1) Shared 3-bit Outfit selector with mutual exclusion (0..7)
+        var outfitMenu = ModularMenuBuilder.Submenu(controls.transform, OutfitMenuLabel).transform;
+        var outfitItems = ModularMenuBuilder.SelectorItems(outfitMenu, OutfitParam, OutfitLabels, firstIsButton: true);
+        for (int i = 0; i < wrappers.Count; i++)
+        {
+            var targets = wrappers.Select((w, idx) => (w, idx == i));
+            ModularWardrobeBuilder.ObjectRule(outfitItems[i].gameObject, inverted: false, targets);
+        }
+
+        // 2) Shared 5-bit Color selector (up to WardrobePaletteLimit variants per outfit)
+        var colorMenu = ModularMenuBuilder.Submenu(controls.transform, ColorMenuLabel).transform;
+        int paletteCount = Math.Max(1, ShinanoWardrobeAvatars.WardrobePaletteLimit);
+        if (paletteCount >= 2)
+        {
+            var activeLabels = ColorLabels.Take(paletteCount).ToArray();
+            var colorItems = ModularMenuBuilder.SelectorItems(colorMenu, ColorParam, activeLabels, firstIsButton: true);
+            for (int c = 0; c < paletteCount; c++)
+            {
+                var entries = new List<(Renderer Renderer, int Slot, Material Material)>();
+                foreach (var (fit, wrapper) in Outfits.Zip(wrappers, (f, w) => (f, w)))
+                {
+                    if (wrapper.transform.childCount == 0) continue;
+                    var outfitTransform = wrapper.transform.GetChild(0);
+                    if (fit is ShinanoBoothOutfitBase booth)
+                    {
+                        var slots = booth.WardrobePaletteSlots(outfitTransform, paletteCount);
+                        foreach (var slot in slots)
+                            if (c < slot.Materials.Length)
+                                entries.Add((slot.Renderer, slot.Slot, slot.Materials[c]));
+                    }
+                }
+                if (entries.Count > 0)
+                    ModularPaletteBuilder.SetMaterials(colorItems[c].gameObject, entries);
+            }
+        }
+
+        // 3) 5 shared synced Bools placed BEFORE Nostalgic Rose in hierarchy order.
+        var outerTargets = new List<GameObject>();
+        var topTargets = new List<GameObject>();
+        var bottomTargets = new List<GameObject>();
+        var shoesTargets = new List<GameObject>();
+        var accTargets = new List<GameObject>();
+
+        for (int i = 0; i < Outfits.Length; i++)
+        {
+            var wrapper = wrappers[i];
+            if (wrapper.transform.childCount == 0) continue;
+            var outfitTransform = wrapper.transform.GetChild(0);
+            if (Outfits[i] is ShinanoBoothOutfitBase booth)
+            {
+                var cats = booth.WardrobeCategories(outfitTransform);
+                outerTargets.AddRange(cats.Outer);
+                topTargets.AddRange(cats.Top);
+                bottomTargets.AddRange(cats.Bottom);
+                shoesTargets.AddRange(cats.Shoes);
+                accTargets.AddRange(cats.Accessories);
+            }
+            else if (Outfits[i] is ShinanoDanzaiOutfit)
+            {
+                foreach (var name in new[] { "Upper Cloth 1", "Upper Cloth 2" })
+                    AddIfPresent(topTargets, outfitTransform, name);
+                foreach (var name in new[] { "Lower Cloth 1", "Lower Cloth 2" })
+                    AddIfPresent(bottomTargets, outfitTransform, name);
+                AddIfPresent(shoesTargets, outfitTransform, "Highheel");
+                foreach (var name in new[] { "Arm Drape", "Head Acc", "Earrings", "Neck Cloth 1", "Neck Cloth 2" })
+                    AddIfPresent(accTargets, outfitTransform, name);
+            }
+        }
+
+        AddSharedToggle(controls.transform, parameters, "外套", OuterParam, outerTargets, null);
+        AddSharedToggle(controls.transform, parameters, "上衣", TopParam, topTargets, anchor.UndergarmentFallbacks(true));
+        AddSharedToggle(controls.transform, parameters, "下装", BottomParam, bottomTargets, anchor.UndergarmentFallbacks(false));
+        AddSharedToggle(controls.transform, parameters, "鞋履", ShoesParam, shoesTargets, null);
+        AddSharedToggle(controls.transform, parameters, "饰品", AccessoriesParam, accTargets, null);
+
+        // 4) FX controller that locally resets Shinano/WardrobeColor to 0 on any outfit switch.
+        var fx = BuildSwitchController();
+        var merge = controls.AddComponent<ModularAvatarMergeAnimator>();
+        merge.animator = fx;
+        merge.pathMode = MergeAnimatorPathMode.Absolute;
+        merge.matchAvatarWriteDefaults = true;
+    }
+
+    private static void AddIfPresent(List<GameObject> list, Transform parent, string childName)
+    {
+        var child = parent.Find(childName);
+        if (child && child.gameObject.activeSelf) list.Add(child.gameObject);
+    }
+
+    private static void AddSharedToggle(Transform parent, ModularAvatarParameters parameters,
+        string label, string param, IReadOnlyList<GameObject> targets, IEnumerable<GameObject> fallbacks)
+    {
+        var actions = targets.Distinct().Select(go => (go, false))
+            .Concat((fallbacks ?? Enumerable.Empty<GameObject>()).Select(go => (go, true)));
+        ModularWardrobeBuilder.AddWearToggle(parent, parameters, label, param, actions);
+    }
+
+    private static AnimatorController BuildSwitchController()
+    {
+        var fx = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
+        if (!fx) fx = AnimatorController.CreateAnimatorControllerAtPath(ControllerPath);
+        AnimatorBuildUtility.EnsureParameter(fx, OutfitParam, AnimatorControllerParameterType.Int);
+        AnimatorBuildUtility.EnsureParameter(fx, ColorParam, AnimatorControllerParameterType.Int);
+        AnimatorBuildUtility.EnsureParameter(fx, AnimatorBuildUtility.IsLocal, AnimatorControllerParameterType.Bool);
+
+        var machine = AnimatorBuildUtility.UseBaseLayer(fx, "Wardrobe Color Reset");
+        var states = new AnimatorState[Outfits.Length];
+        for (int i = 0; i < Outfits.Length; i++)
+        {
+            var state = AnimatorBuildUtility.AddState(machine, "Outfit " + i);
+            var driver = state.AddStateMachineBehaviour<VRCAvatarParameterDriver>();
+            driver.localOnly = true;
+            driver.parameters = new List<VRC_AvatarParameterDriver.Parameter>
+            {
+                AnimatorBuildUtility.Set(ColorParam, 0)
+            };
+            if (i == 0) machine.defaultState = state;
+            var transition = AnimatorBuildUtility.When(machine.AddAnyStateTransition(state),
+                AnimatorConditionMode.Equals, i, OutfitParam);
+            transition.AddCondition(AnimatorConditionMode.If, 0, AnimatorBuildUtility.IsLocal);
+            states[i] = state;
+        }
+        EditorUtility.SetDirty(fx);
+        AssetDatabase.SaveAssetIfDirty(fx);
+        return fx;
+    }
+
+    private static void StripHeavyVendorModules(GameObject outfit)
+    {
+        foreach (var comp in outfit.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
+            Object.DestroyImmediate(comp);
+        foreach (var comp in outfit.GetComponentsInChildren<ModularAvatarMenuInstaller>(true))
+            Object.DestroyImmediate(comp);
+        foreach (var comp in outfit.GetComponentsInChildren<ModularAvatarParameters>(true))
+            Object.DestroyImmediate(comp);
+        foreach (var comp in outfit.GetComponentsInChildren<ModularAvatarObjectToggle>(true))
+            Object.DestroyImmediate(comp);
+        foreach (var t in outfit.GetComponentsInChildren<Transform>(true).ToArray())
+        {
+            if (t && (t.name == "Gekkano Jaen Gimmick" || t.name.IndexOf("HandItem", StringComparison.OrdinalIgnoreCase) >= 0))
+                Object.DestroyImmediate(t.gameObject);
+        }
+    }
+
+    private static void EnsureMergeArmature(GameObject avatar, Transform outfit)
+    {
+        if (outfit.GetComponentsInChildren<ModularAvatarMergeArmature>(true).Length > 0) return;
+        var armature = outfit.Find("Armature");
+        if (!armature)
+        {
+            var hips = outfit.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Hips");
+            armature = hips ? hips.parent : null;
+        }
+        if (armature) ModularRigUtility.AttachMergeArmature(armature.gameObject, ModularRigUtility.Armature(avatar));
+    }
+
+    private static void SyncBodyShapes(GameObject avatar, Transform outfit)
+    {
+        var body = avatar.transform.Find(ShinanoBasePlugins.BodyRenderer)?.GetComponent<SkinnedMeshRenderer>();
+        if (!body || !body.sharedMesh) return;
+        string[] shapes = { "Breast_big", "Breast_small", "Waist_corset", "Shrink_Hip" };
+        foreach (var smr in outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            ModularRigUtility.SyncBlendshapesToBody(smr, body, shapes, requireOnBody: true);
+    }
+
+    private static void ApplyOutfitSceneFits(GameObject root)
+    {
+        var wardrobe = root.transform.Find(WardrobeRootName);
+        if (!wardrobe) return;
+        var shadowLily = wardrobe.Find(ShinanoShadowLilyOutfit.Instance.Key);
+        if (shadowLily && shadowLily.childCount > 0)
+            BoothOutfitHelpers.NormalizeLockedParentConstraints(shadowLily.GetChild(0));
+    }
+
+    internal static void ValidateSource(GameObject root)
+    {
+        ShinanoBasePlugins.Validate(root, ShinanoBasePlugins.Standard);
+        ShinanoBasePlugins.ValidateParameters(root, nsfw: false, compact: true);
+        ShinanoHair.Validate(root, Hair, ShinanoHair.Style.Pop, includeGhosts: true);
+        ShinanoSkins.Validate(root, nsfw: false);
+        ShinanoFaceTracking.Validate(root);
+        var wardrobe = root.transform.Find(WardrobeRootName);
+        if (!wardrobe || wardrobe.childCount != Outfits.Length)
+            throw new InvalidDataException("Shinano Wardrobe must contain all " + Outfits.Length + " outfits.");
+        foreach (var fit in Outfits)
+            if (!wardrobe.Find(fit.Key))
+                throw new InvalidDataException("Missing outfit wrapper in Shinano Wardrobe: " + fit.Key);
+        if (root.transform.Find(ShinanoHair.Labels[(int)ShinanoHair.Style.Hush]))
+            throw new InvalidDataException("Layered Hush Cut must be removed from Shinano Wardrobe.");
+        var anchor = new ShinanoOutfitContext(WardrobeAnchor.Instance, root);
+        ShinanoNostalgicRose.Validate(anchor);
+    }
+
+    internal static void CheckBundle(string path)
+    {
+        ShinanoBundleChecks.CheckBundle(path, ShinanoWardrobeAvatars.BundlePath, nsfw: false, (compiled, log) =>
+        {
+            if (compiled.GetComponentsInChildren<Transform>(true).Any(t => t.name == ShinanoHair.Labels[(int)ShinanoHair.Style.Hush]))
+                throw new InvalidDataException("Layered Hush Cut leaked into Shinano Wardrobe bundle.");
+            log.AppendLine("PASS Shinano Wardrobe contains no Hush hair");
+        });
+    }
+
+    // Minimal IShinanoOutfit anchor so ShinanoNostalgicRose resolves PartControls cleanly on the combined wardrobe.
+    private sealed class WardrobeAnchor : IShinanoOutfit
+    {
+        internal static readonly WardrobeAnchor Instance = new WardrobeAnchor();
+        public string Key => "Wardrobe";
+        public string PrefabPath => "";
+        public string RootName => WardrobeRootName;
+        public bool InstallOutfit(ShinanoOutfitContext context) => false;
+        public bool UpgradeOutfit(ShinanoOutfitContext context) => false;
+        public void ApplySceneFit(ShinanoOutfitContext context) { }
+        public void ValidateOutfit(ShinanoOutfitContext context) { }
+        public Transform PartControls(ShinanoOutfitContext context) =>
+            context.Avatar.transform.Find(PartsMenu + "/" + ControlsName) ??
+            throw new InvalidDataException("Missing wardrobe controls on " + context.Avatar.name);
+    }
+}

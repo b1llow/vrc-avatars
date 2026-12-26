@@ -17,6 +17,7 @@ public static class ShinanoBasePlugins
     private const string MenuPath = Folder + "/Plugin Settings.asset";
     private const string MenuLabel = "Avatar Settings";
     private const string VariantParameters = Folder + "/Expression Parameters.asset";
+    private const string CompactParameters = Folder + "/Compact Expression Parameters.asset";
     private const string NsfwParameters = Folder + "/NSFW Expression Parameters.asset";
     internal const string Gesture = "[CHS]F_ふかなでジェスチャー";
     private const string GesturePrefab =
@@ -114,12 +115,30 @@ public static class ShinanoBasePlugins
                                                 " and " + ShinanoPaths.NsfwAtlas);
     }
 
-    internal static bool FitParameters(GameObject root, AvatarModules modules)
+    internal static bool UpdateOptimizationPreserveList(GameObject root)
+    {
+        var optimizer = ModularBuildOptimization.TraceAndOptimize(root);
+        if (!optimizer) return false;
+        var preserve = root.GetComponentsInChildren<Renderer>(true)
+            .Where(renderer => renderer is SkinnedMeshRenderer || renderer is ParticleSystemRenderer)
+            .Select(renderer => renderer.gameObject)
+            .Concat(ModularFlightModule.RigObjects(root.transform))
+            .Distinct().ToArray();
+        bool changed = false;
+        foreach (var obj in preserve)
+            changed |= ModularBuildOptimization.AddTraceAndOptimizeExclusion(optimizer, obj);
+        if (changed) ModularRigUtility.RecordPrefabModification(optimizer);
+        return changed;
+    }
+
+    internal static bool FitParameters(GameObject root, AvatarModules modules, bool compact = false)
     {
         bool nsfw = modules.HasFlag(AvatarModules.Sps);
+        if (nsfw && compact)
+            throw new InvalidOperationException("Compact expression parameters cannot be used with SPS.");
         var descriptor = root.GetComponent<VRCAvatarDescriptor>();
         var source = descriptor.expressionParameters;
-        string path = nsfw ? NsfwParameters : VariantParameters;
+        string path = nsfw ? NsfwParameters : compact ? CompactParameters : VariantParameters;
         var parameters = AssetDatabase.LoadAssetAtPath<VRCExpressionParameters>(path);
         if (!parameters)
         {
@@ -136,21 +155,22 @@ public static class ShinanoBasePlugins
         var facialParts = parameters.FindParameter("F_Parts");
         if (facialParts == null || facialParts.valueType != VRCExpressionParameters.ValueType.Int || !facialParts.networkSynced)
             throw new InvalidOperationException("Missing Shinano facial effect selector.");
-        // The NSFW copy reuses the two unused demo axes' 16 network bits for SPS.
+        // Both NSFW and compact profiles drop the two unused demo axes from network sync (16 bits saved).
+        bool unsyncDemo = nsfw || compact;
         var demoAxes = DemoAxes(parameters);
         var emote = parameters.FindParameter("VRCEmote");
         if (emote == null || emote.valueType != VRCExpressionParameters.ValueType.Int || !emote.networkSynced)
             throw new InvalidOperationException("Missing Shinano emote selector.");
         // Shinano's action controller and the SDK action controller use emote values 0–17.
         if (facialParts.bitWidth != 4 || emote.bitWidth != 5 ||
-            demoAxes.Any(axis => nsfw ? axis.networkSynced : !axis.networkSynced || axis.bitWidth != 7))
+            demoAxes.Any(axis => unsyncDemo ? axis.networkSynced : !axis.networkSynced || axis.bitWidth != 7))
         {
             facialParts.bitWidth = 4;
             emote.bitWidth = 5;
             foreach (var axis in demoAxes)
             {
-                axis.networkSynced = !nsfw;
-                if (!nsfw) axis.bitWidth = 7;
+                axis.networkSynced = !unsyncDemo;
+                if (!unsyncDemo) axis.bitWidth = 7;
             }
             EditorUtility.SetDirty(parameters);
             AssetDatabase.SaveAssetIfDirty(parameters);
@@ -165,12 +185,16 @@ public static class ShinanoBasePlugins
         return changed || flightChanged || soundChanged;
     }
 
-    internal static void ValidateParameters(GameObject root, bool nsfw)
+    internal static void ValidateParameters(GameObject root, bool nsfw, bool compact = false)
     {
+        if (nsfw && compact)
+            throw new InvalidOperationException("Compact expression parameters cannot be used with SPS.");
         var parameters = root.GetComponent<VRCAvatarDescriptor>().expressionParameters;
-        if (AssetDatabase.GetAssetPath(parameters) != (nsfw ? NsfwParameters : VariantParameters) ||
+        string expected = nsfw ? NsfwParameters : compact ? CompactParameters : VariantParameters;
+        bool unsyncDemo = nsfw || compact;
+        if (AssetDatabase.GetAssetPath(parameters) != expected ||
             parameters.FindParameter("F_Parts")?.bitWidth != 4 || parameters.FindParameter("VRCEmote")?.bitWidth != 5 ||
-            DemoAxes(parameters).Any(axis => axis.networkSynced == nsfw || !nsfw && axis.bitWidth != 7))
+            DemoAxes(parameters).Any(axis => axis.networkSynced == unsyncDemo || !unsyncDemo && axis.bitWidth != 7))
             throw new InvalidOperationException("The Shinano variant has the wrong expression asset or demo axis sync settings.");
     }
 

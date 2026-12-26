@@ -46,7 +46,11 @@ internal static class ShinanoAvatarComposer
             if (definition.HasSps) CheckIndependentBlueprint(definition, avatar);
             bool changed = UpgradeAvatar(definition, avatar);
             changed |= Install(definition, avatar);
-            if (changed) await SettleComponents(avatar, existing);
+            if (changed)
+            {
+                await SettleComponents(avatar, existing);
+                foreach (var fit in definition.Outfits) fit.ApplySceneFit(Context(definition, fit, avatar));
+            }
             CheckSource(definition, avatar);
             if (changed && !EditorSceneManager.SaveScene(existing))
                 throw new IOException("Could not save " + definition.ScenePath);
@@ -94,6 +98,7 @@ internal static class ShinanoAvatarComposer
             ModularRigUtility.RecordPrefabModification(manager);
             Install(definition, root);
             await SettleComponents(root, root.scene);
+            foreach (var fit in definition.Outfits) fit.ApplySceneFit(Context(definition, fit, root));
             ModularRigUtility.RecordPrefabInstanceTree(root, onlyDirty: true);
             CheckSource(definition, root);
             if (!EditorSceneManager.SaveScene(root.scene, definition.ScenePath))
@@ -133,7 +138,7 @@ internal static class ShinanoAvatarComposer
             definition.Wears(ShinanoAccessory.PopHairGhosts));
         if (definition.Has(AvatarModules.Skins)) changed |= ShinanoSkins.Install(root, definition.HasSps);
         if (definition.Has(AvatarModules.FaceTracking)) changed |= ShinanoFaceTracking.Install(root);
-        changed |= ShinanoBasePlugins.FitParameters(root, definition.Modules);
+        changed |= ShinanoBasePlugins.FitParameters(root, definition.Modules, definition.CompactParameters);
 
         // Fallback targets must exist before garment rules. The accessory menus must follow the rules in MA order.
         var contexts = definition.Outfits.Select(fit => Context(definition, fit, root)).ToArray();
@@ -153,6 +158,8 @@ internal static class ShinanoAvatarComposer
             changed |= ModularSpsModule.Install(root, ShinanoBasePlugins.BodyRenderer);
             changed |= ModularSpsModule.EnsureAutoWriteDefaults(root);
         }
+        if (definition.Has(AvatarModules.WindowsOptimization))
+            changed |= ShinanoBasePlugins.UpdateOptimizationPreserveList(root);
         return changed;
     }
 
@@ -191,7 +198,7 @@ internal static class ShinanoAvatarComposer
         RejectUnselectedModules(definition, root);
         if (definition.Has(AvatarModules.Flight) && ModularFlightModule.RequireRig(root.transform).name != ModularFlightModule.RigName)
             throw new InvalidOperationException(root.name + " must name its flight rig " + ModularFlightModule.RigName);
-        ShinanoBasePlugins.ValidateParameters(root, definition.HasSps);
+        ShinanoBasePlugins.ValidateParameters(root, definition.HasSps, definition.CompactParameters);
         ShinanoHair.Validate(root, definition.Hairstyles, definition.DefaultHair, definition.Wears(ShinanoAccessory.PopHairGhosts));
         if (definition.Has(AvatarModules.Skins)) ShinanoSkins.Validate(root, definition.HasSps);
         if (definition.Has(AvatarModules.FaceTracking)) ShinanoFaceTracking.Validate(root);
@@ -380,6 +387,8 @@ internal static class ShinanoAvatarComposer
     {
         CheckFittedPrefabs(definition, root);
         bool changed = ModularFlightModule.UpgradeRig(root.transform, true);
+        changed |= ShinanoHair.SyncStyles(root, definition.Hairstyles, definition.DefaultHair,
+            definition.Wears(ShinanoAccessory.PopHairGhosts));
         changed |= ShinanoHair.UpgradePalettes(root);
         changed |= ShinanoNostalgicRose.Upgrade(Context(definition, definition.Outfits[0], root));
         foreach (var fit in definition.Outfits)
