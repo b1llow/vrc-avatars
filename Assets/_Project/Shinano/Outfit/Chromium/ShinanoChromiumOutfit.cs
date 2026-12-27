@@ -34,17 +34,7 @@ internal sealed class ShinanoChromiumOutfit : ShinanoBoothOutfitBase
         var meshes = DiscoverSkinnedMeshes(outfit);
         var byName = meshes.ToDictionary(m => m.name, m => m, StringComparer.Ordinal);
         var without = AssetDatabase.LoadAssetAtPath<GameObject>(WithoutOuterPath);
-
-        GameObject[] outer = Array.Empty<GameObject>();
-        if (without)
-        {
-            outer = without.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-                .Where(s => !s.gameObject.activeSelf && byName.ContainsKey(s.name))
-                .Select(s => byName[s.name].gameObject)
-                .ToArray();
-        }
-        if (outer.Length == 0)
-            outer = meshes.Where(m => MatchesAny(m.name, "outer", "jacket", "coat")).Select(m => m.gameObject).ToArray();
+        var outer = FindOuterMeshes(meshes, byName, without);
 
         var outerSet = new HashSet<GameObject>(outer);
         var upper = meshes.Where(m => !outerSet.Contains(m.gameObject) && MatchesAny(m.name, "top", "bodysuit", "sailor"))
@@ -85,8 +75,43 @@ internal sealed class ShinanoChromiumOutfit : ShinanoBoothOutfitBase
         InstallIntPalette(controls, parameters, ColorParameter, Colors, slots, PaletteMenu, bitWidth: 4);
     }
 
-    internal override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors) =>
+    public override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors) =>
         ComputeSlots(outfit, VariantPaths.Take(Math.Max(2, maxColors)).ToArray());
+
+    public override (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+        WardrobeCategories(Transform outfit)
+    {
+        var meshes = DiscoverSkinnedMeshes(outfit);
+        var byName = meshes.ToDictionary(m => m.name, m => m, StringComparer.Ordinal);
+        var without = AssetDatabase.LoadAssetAtPath<GameObject>(WithoutOuterPath);
+        var outer = FindOuterMeshes(meshes, byName, without);
+        var used = new HashSet<GameObject>(outer);
+        var bottom = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "skirt"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(bottom);
+        var top = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "top", "bodysuit", "sailor"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(top);
+        var shoes = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "boot", "shoe"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(shoes);
+        var accessories = meshes.Select(m => m.gameObject).Where(go => !used.Contains(go)).ToArray();
+        return (outer, top, bottom, shoes, accessories);
+    }
+
+    private static GameObject[] FindOuterMeshes(SkinnedMeshRenderer[] meshes,
+        IReadOnlyDictionary<string, SkinnedMeshRenderer> byName, GameObject without)
+    {
+        var outer = without
+            ? without.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                .Where(s => !s.gameObject.activeSelf && byName.ContainsKey(s.name))
+                .Select(s => byName[s.name].gameObject)
+                .ToArray()
+            : Array.Empty<GameObject>();
+        return outer.Length > 0
+            ? outer
+            : meshes.Where(m => MatchesAny(m.name, "outer", "jacket", "coat")).Select(m => m.gameObject).ToArray();
+    }
 
     private static List<ModularPaletteBuilder.PaletteSlot> ComputeSlots(Transform outfit, IReadOnlyList<string> paths)
     {

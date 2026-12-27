@@ -159,9 +159,14 @@ internal static class ShinanoWardrobeComposer
             var fit = Outfits[i];
             var existing = wardrobe.Find(fit.Key);
             GameObject wrapper;
-            if (existing) wrapper = existing.gameObject;
+            if (existing && existing.childCount > 0 &&
+                existing.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length > 0)
+            {
+                wrapper = existing.gameObject;
+            }
             else
             {
+                if (existing) Object.DestroyImmediate(existing.gameObject);
                 wrapper = ModularMenuBuilder.Child(wardrobe, fit.Key);
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(fit.PrefabPath)
                     ?? throw new FileNotFoundException("Missing outfit prefab: " + fit.PrefabPath);
@@ -188,7 +193,8 @@ internal static class ShinanoWardrobeComposer
 
     private static void InstallSharedControls(GameObject root, ShinanoOutfitContext anchor, IReadOnlyList<GameObject> wrappers)
     {
-        if (root.transform.Find(PartsMenu)) return;
+        var existingMenu = root.transform.Find(PartsMenu);
+        if (existingMenu) Object.DestroyImmediate(existingMenu.gameObject);
 
         var target = ModularMenuBuilder.LoadOrCreateMenu(PartsAssetPath, clear: true);
         var menuRoot = ModularMenuBuilder.AssetSubmenu(root.transform, PartsMenu, target);
@@ -211,11 +217,11 @@ internal static class ShinanoWardrobeComposer
             ModularWardrobeBuilder.ObjectRule(outfitItems[i].gameObject, inverted: false, targets);
         }
 
-        // 2) Shared 5-bit Color selector (up to WardrobePaletteLimit variants per outfit)
-        var colorMenu = ModularMenuBuilder.Submenu(controls.transform, ColorMenuLabel).transform;
+        // 2) Shared 5-bit Color selector (omitted when WardrobePaletteLimit < 2 so obsolete bindings are removed)
         int paletteCount = Math.Max(1, ShinanoWardrobeAvatars.WardrobePaletteLimit);
         if (paletteCount >= 2)
         {
+            var colorMenu = ModularMenuBuilder.Submenu(controls.transform, ColorMenuLabel).transform;
             var activeLabels = ColorLabels.Take(paletteCount).ToArray();
             var colorItems = ModularMenuBuilder.SelectorItems(colorMenu, ColorParam, activeLabels, firstIsButton: true);
             for (int c = 0; c < paletteCount; c++)
@@ -223,15 +229,13 @@ internal static class ShinanoWardrobeComposer
                 var entries = new List<(Renderer Renderer, int Slot, Material Material)>();
                 foreach (var (fit, wrapper) in Outfits.Zip(wrappers, (f, w) => (f, w)))
                 {
-                    if (wrapper.transform.childCount == 0) continue;
+                    if (wrapper.transform.childCount == 0)
+                        throw new InvalidDataException("Empty outfit wrapper in Shinano Wardrobe: " + fit.Key);
                     var outfitTransform = wrapper.transform.GetChild(0);
-                    if (fit is ShinanoBoothOutfitBase booth)
-                    {
-                        var slots = booth.WardrobePaletteSlots(outfitTransform, paletteCount);
-                        foreach (var slot in slots)
-                            if (c < slot.Materials.Length)
-                                entries.Add((slot.Renderer, slot.Slot, slot.Materials[c]));
-                    }
+                    var slots = fit.WardrobePaletteSlots(outfitTransform, paletteCount);
+                    foreach (var slot in slots)
+                        if (c < slot.Materials.Length)
+                            entries.Add((slot.Renderer, slot.Slot, slot.Materials[c]));
                 }
                 if (entries.Count > 0)
                     ModularPaletteBuilder.SetMaterials(colorItems[c].gameObject, entries);
@@ -248,27 +252,15 @@ internal static class ShinanoWardrobeComposer
         for (int i = 0; i < Outfits.Length; i++)
         {
             var wrapper = wrappers[i];
-            if (wrapper.transform.childCount == 0) continue;
+            if (wrapper.transform.childCount == 0)
+                throw new InvalidDataException("Empty outfit wrapper in Shinano Wardrobe: " + Outfits[i].Key);
             var outfitTransform = wrapper.transform.GetChild(0);
-            if (Outfits[i] is ShinanoBoothOutfitBase booth)
-            {
-                var cats = booth.WardrobeCategories(outfitTransform);
-                outerTargets.AddRange(cats.Outer);
-                topTargets.AddRange(cats.Top);
-                bottomTargets.AddRange(cats.Bottom);
-                shoesTargets.AddRange(cats.Shoes);
-                accTargets.AddRange(cats.Accessories);
-            }
-            else if (Outfits[i] is ShinanoDanzaiOutfit)
-            {
-                foreach (var name in new[] { "Upper Cloth 1", "Upper Cloth 2" })
-                    AddIfPresent(topTargets, outfitTransform, name);
-                foreach (var name in new[] { "Lower Cloth 1", "Lower Cloth 2" })
-                    AddIfPresent(bottomTargets, outfitTransform, name);
-                AddIfPresent(shoesTargets, outfitTransform, "Highheel");
-                foreach (var name in new[] { "Arm Drape", "Head Acc", "Earrings", "Neck Cloth 1", "Neck Cloth 2" })
-                    AddIfPresent(accTargets, outfitTransform, name);
-            }
+            var cats = Outfits[i].WardrobeCategories(outfitTransform);
+            outerTargets.AddRange(cats.Outer);
+            topTargets.AddRange(cats.Top);
+            bottomTargets.AddRange(cats.Bottom);
+            shoesTargets.AddRange(cats.Shoes);
+            accTargets.AddRange(cats.Accessories);
         }
 
         AddSharedToggle(controls.transform, parameters, "外套", OuterParam, outerTargets, null);
@@ -277,18 +269,12 @@ internal static class ShinanoWardrobeComposer
         AddSharedToggle(controls.transform, parameters, "鞋履", ShoesParam, shoesTargets, null);
         AddSharedToggle(controls.transform, parameters, "饰品", AccessoriesParam, accTargets, null);
 
-        // 4) FX controller that locally resets Shinano/WardrobeColor to 0 on any outfit switch.
+        // 4) FX controller that locally resets Shinano/WardrobeColor to 0 only on outfit changes (not initial load).
         var fx = BuildSwitchController();
         var merge = controls.AddComponent<ModularAvatarMergeAnimator>();
         merge.animator = fx;
         merge.pathMode = MergeAnimatorPathMode.Absolute;
         merge.matchAvatarWriteDefaults = true;
-    }
-
-    private static void AddIfPresent(List<GameObject> list, Transform parent, string childName)
-    {
-        var child = parent.Find(childName);
-        if (child && child.gameObject.activeSelf) list.Add(child.gameObject);
     }
 
     private static void AddSharedToggle(Transform parent, ModularAvatarParameters parameters,
@@ -308,21 +294,42 @@ internal static class ShinanoWardrobeComposer
         AnimatorBuildUtility.EnsureParameter(fx, AnimatorBuildUtility.IsLocal, AnimatorControllerParameterType.Bool);
 
         var machine = AnimatorBuildUtility.UseBaseLayer(fx, "Wardrobe Color Reset");
-        var states = new AnimatorState[Outfits.Length];
+        foreach (var transition in machine.anyStateTransitions.ToArray())
+            machine.RemoveAnyStateTransition(transition);
+        foreach (var child in machine.states.ToArray())
+        {
+            foreach (var behaviour in child.state.behaviours.ToArray())
+                Object.DestroyImmediate(behaviour, true);
+            machine.RemoveState(child.state);
+        }
+
+        // Enter the initial saved outfit without resetting saved color; reset only on subsequent switches.
+        var init = AnimatorBuildUtility.AddState(machine, "Init");
+        machine.defaultState = init;
+
+        var reset = AnimatorBuildUtility.AddState(machine, "Reset");
+        var driver = reset.AddStateMachineBehaviour<VRCAvatarParameterDriver>();
+        driver.localOnly = true;
+        driver.parameters = new List<VRC_AvatarParameterDriver.Parameter>
+        {
+            AnimatorBuildUtility.Set(ColorParam, 0)
+        };
+
         for (int i = 0; i < Outfits.Length; i++)
         {
-            var state = AnimatorBuildUtility.AddState(machine, "Outfit " + i);
-            var driver = state.AddStateMachineBehaviour<VRCAvatarParameterDriver>();
-            driver.localOnly = true;
-            driver.parameters = new List<VRC_AvatarParameterDriver.Parameter>
-            {
-                AnimatorBuildUtility.Set(ColorParam, 0)
-            };
-            if (i == 0) machine.defaultState = state;
-            var transition = AnimatorBuildUtility.When(machine.AddAnyStateTransition(state),
+            var hold = AnimatorBuildUtility.AddState(machine, "Hold " + i);
+
+            var fromInit = AnimatorBuildUtility.When(init.AddTransition(hold),
                 AnimatorConditionMode.Equals, i, OutfitParam);
-            transition.AddCondition(AnimatorConditionMode.If, 0, AnimatorBuildUtility.IsLocal);
-            states[i] = state;
+            fromInit.AddCondition(AnimatorConditionMode.If, 0, AnimatorBuildUtility.IsLocal);
+
+            var changed = AnimatorBuildUtility.When(hold.AddTransition(reset),
+                AnimatorConditionMode.NotEqual, i, OutfitParam);
+            changed.AddCondition(AnimatorConditionMode.If, 0, AnimatorBuildUtility.IsLocal);
+
+            var settled = AnimatorBuildUtility.When(reset.AddTransition(hold),
+                AnimatorConditionMode.Equals, i, OutfitParam);
+            settled.AddCondition(AnimatorConditionMode.If, 0, AnimatorBuildUtility.IsLocal);
         }
         EditorUtility.SetDirty(fx);
         AssetDatabase.SaveAssetIfDirty(fx);
@@ -408,7 +415,18 @@ internal static class ShinanoWardrobeComposer
         if (!wardrobe) return;
         var shadowLily = wardrobe.Find(ShinanoShadowLilyOutfit.Instance.Key);
         if (shadowLily && shadowLily.childCount > 0)
-            BoothOutfitHelpers.NormalizeLockedParentConstraints(shadowLily.GetChild(0));
+        {
+            bool wasActive = shadowLily.gameObject.activeSelf;
+            shadowLily.gameObject.SetActive(true);
+            try
+            {
+                BoothOutfitHelpers.NormalizeLockedParentConstraints(shadowLily.GetChild(0));
+            }
+            finally
+            {
+                if (!wasActive) shadowLily.gameObject.SetActive(false);
+            }
+        }
     }
 
     internal static void ValidateSource(GameObject root)
@@ -422,10 +440,60 @@ internal static class ShinanoWardrobeComposer
         if (!wardrobe || wardrobe.childCount != Outfits.Length)
             throw new InvalidDataException("Shinano Wardrobe must contain all " + Outfits.Length + " outfits.");
         foreach (var fit in Outfits)
-            if (!wardrobe.Find(fit.Key))
-                throw new InvalidDataException("Missing outfit wrapper in Shinano Wardrobe: " + fit.Key);
+        {
+            var wrapper = wardrobe.Find(fit.Key);
+            if (!wrapper || wrapper.childCount == 0 ||
+                wrapper.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length == 0)
+                throw new InvalidDataException("Missing or empty outfit wrapper in Shinano Wardrobe: " + fit.Key);
+        }
         if (root.transform.Find(ShinanoHair.Labels[(int)ShinanoHair.Style.Hush]))
             throw new InvalidDataException("Layered Hush Cut must be removed from Shinano Wardrobe.");
+
+        var controls = root.transform.Find(PartsMenu + "/" + ControlsName);
+        if (!controls)
+            throw new InvalidDataException("Missing wardrobe controls on " + root.name);
+        foreach (var label in new[] { "外套", "上衣", "下装", "鞋履", "饰品" })
+        {
+            var item = controls.Find(label);
+            var toggle = item ? item.GetComponent<ModularAvatarObjectToggle>() : null;
+            if (!toggle || toggle.Objects == null || toggle.Objects.Count == 0)
+                throw new InvalidDataException("Wardrobe toggle has no targets: " + label);
+        }
+
+        int paletteCount = Math.Max(1, ShinanoWardrobeAvatars.WardrobePaletteLimit);
+        var colorMenu = controls.Find(ColorMenuLabel);
+        if (paletteCount >= 2)
+        {
+            if (!colorMenu || colorMenu.childCount != paletteCount)
+                throw new InvalidDataException("Wardrobe color menu does not match WardrobePaletteLimit=" + paletteCount);
+            for (int c = 0; c < paletteCount; c++)
+            {
+                var setter = colorMenu.GetChild(c).GetComponent<ModularAvatarMaterialSetter>();
+                if (!setter || setter.Objects == null || setter.Objects.Count == 0)
+                    throw new InvalidDataException("Missing material setter on wardrobe color entry " + c);
+                foreach (var fit in Outfits)
+                {
+                    var wrapper = wardrobe.Find(fit.Key);
+                    if (!setter.Objects.Any(o => o.Object.Get(setter)?.transform.IsChildOf(wrapper) == true))
+                        throw new InvalidDataException("Wardrobe color entry " + c + " missing bindings for " + fit.Key);
+                }
+            }
+        }
+        else if (colorMenu)
+        {
+            throw new InvalidDataException("Wardrobe color menu must be omitted when WardrobePaletteLimit < 2.");
+        }
+
+        var fx = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
+        var machine = fx && fx.layers.Length > 0 ? fx.layers[0].stateMachine : null;
+        if (!machine || machine.defaultState == null || machine.defaultState.name != "Init" ||
+            machine.defaultState.behaviours.Length != 0 || machine.anyStateTransitions.Length != 0)
+            throw new InvalidDataException("Wardrobe Switch controller must initialize through Init without resetting saved color.");
+        var resetState = machine.states.Select(s => s.state).SingleOrDefault(s => s.name == "Reset");
+        if (!resetState || !resetState.behaviours.OfType<VRCAvatarParameterDriver>()
+                .Any(d => d.localOnly && d.parameters.Any(p => p.name == ColorParam && Mathf.Approximately(p.value, 0f))))
+            throw new InvalidDataException("Wardrobe Switch controller missing local-only Reset driver for " + ColorParam);
+
         var anchor = new ShinanoOutfitContext(WardrobeAnchor.Instance, root);
         ShinanoNostalgicRose.Validate(anchor);
     }
@@ -458,5 +526,10 @@ internal static class ShinanoWardrobeComposer
         public Transform PartControls(ShinanoOutfitContext context) =>
             context.Avatar.transform.Find(PartsMenu + "/" + ControlsName) ??
             throw new InvalidDataException("Missing wardrobe controls on " + context.Avatar.name);
+        public List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors) =>
+            new List<ModularPaletteBuilder.PaletteSlot>();
+        public (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+            WardrobeCategories(Transform outfit) =>
+            (Array.Empty<GameObject>(), Array.Empty<GameObject>(), Array.Empty<GameObject>(), Array.Empty<GameObject>(), Array.Empty<GameObject>());
     }
 }

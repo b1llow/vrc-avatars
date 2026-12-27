@@ -57,7 +57,7 @@ internal sealed class ShinanoLilithViceOutfit : ShinanoBoothOutfitBase
         InstallIntPalette(controls, parameters, ColorParameter, Colors, slots, PaletteMenu, bitWidth: 3);
     }
 
-    internal override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
+    public override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
     {
         var prefabs = VariantPaths.Take(Math.Max(2, maxColors)).Select(LoadPrefab).ToArray();
         return ModularPaletteBuilder.SlotsFromVariants(outfit, prefabs);

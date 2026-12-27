@@ -27,4 +27,25 @@ internal static class ShinanoWardrobeAvatars
     public static Task PrepareAsync() => ShinanoWardrobeComposer.PrepareAsync();
 
     public static Task<string> BuildWindowsAsync() => ShinanoWardrobeComposer.BuildWindowsAsync();
+
+    // Headless batch entrypoint: omit -quit so Unity's event loop pumps async SDK build tasks.
+    public static async void BuildWindowsBatch()
+    {
+        if (!Application.isBatchMode) throw new InvalidOperationException("Use BuildWindowsAsync in an open Editor.");
+        int exitCode = 1;
+        try
+        {
+            string result = await BuildWindowsAsync();
+            Debug.Log(result);
+            exitCode = 0;
+        }
+        catch (Exception ex)
+        {
+            Debug.LogError("SHINANO_WARDROBE_BATCH_ERROR " + ex);
+        }
+        finally
+        {
+            EditorApplication.Exit(exitCode);
+        }
+    }
 }

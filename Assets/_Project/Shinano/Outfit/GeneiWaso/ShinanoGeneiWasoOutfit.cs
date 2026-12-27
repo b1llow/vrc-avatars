@@ -80,23 +80,32 @@ internal sealed class ShinanoGeneiWasoOutfit : ShinanoBoothOutfitBase
         merge.matchAvatarWriteDefaults = true;
     }
 
-    internal override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
+    public override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
     {
         var paths = OrderedPalettePaths().Take(Math.Max(2, maxColors)).ToArray();
         var palettes = LoadPalettesMap(outfit, paths);
         return ModularPaletteBuilder.ChangingSlots(palettes.Values.ToArray(), "GeneiWaso Wardrobe");
     }
 
-    internal override (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+    public override (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
         WardrobeCategories(Transform outfit)
     {
         var meshes = DiscoverSkinnedMeshes(outfit,
             t => BoothOutfitHelpers.WithinGeneiWasoGimmick(t, outfit));
-        return (Array.Empty<GameObject>(),
-            meshes.Where(m => MatchesAny(m.name, "kimono", "obi", "top", "haori", "upper")).Select(m => m.gameObject).ToArray(),
-            meshes.Where(m => MatchesAny(m.name, "skirt", "hakama", "bottom", "lower", "pant")).Select(m => m.gameObject).ToArray(),
-            meshes.Where(m => MatchesAny(m.name, "geta", "shoe", "sandal", "zori", "tabi")).Select(m => m.gameObject).ToArray(),
-            meshes.Where(m => MatchesAny(m.name, "kamikazari", "hair", "acc")).Select(m => m.gameObject).ToArray());
+        var outer = meshes.Where(m => MatchesAny(m.name, "outer", "haori", "fur"))
+            .Select(m => m.gameObject).ToArray();
+        var used = new HashSet<GameObject>(outer);
+        var bottom = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "skirt", "hakama", "bottom", "lower", "pant"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(bottom);
+        var top = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "kimono", "obi", "top", "upper"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(top);
+        var shoes = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "geta", "sanmaiba", "shoe", "sandal", "zori", "tabi"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(shoes);
+        var accessories = meshes.Select(m => m.gameObject).Where(go => !used.Contains(go)).ToArray();
+        return (outer, top, bottom, shoes, accessories);
     }
 
     private string[] OrderedPalettePaths()

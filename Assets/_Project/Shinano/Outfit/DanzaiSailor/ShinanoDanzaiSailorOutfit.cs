@@ -92,13 +92,30 @@ internal sealed class ShinanoDanzaiSailorOutfit : ShinanoBoothOutfitBase
             InstallBoolPalette(accMenu, parameters, "SV_DanzaiSailor_Bandage", BandageMatNames[0], BandageMatNames[1], accSlotsH, "绷带配色");
     }
 
-    internal override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
+    public override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
     {
         var names = SailorMatNames.Take(Math.Max(2, maxColors)).ToArray();
         var renderers = outfit.GetComponentsInChildren<Renderer>(true)
             .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer)
             .ToArray();
         return RoleSlots(renderers, SailorFolder, names, "DanzaiSailor Wardrobe");
+    }
+
+    public override (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+        WardrobeCategories(Transform outfit)
+    {
+        var meshes = DiscoverSkinnedMeshes(outfit);
+        var bottom = meshes.Where(m => MatchesAny(m.name, "skirt", "bottom", "short", "pant", "under wear"))
+            .Select(m => m.gameObject).ToArray();
+        var used = new HashSet<GameObject>(bottom);
+        var top = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "top", "sailor", "shirt", "bra"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(top);
+        var shoes = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "shoe", "boot", "heel", "loafer", "tight", "sock"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(shoes);
+        var accessories = meshes.Select(m => m.gameObject).Where(go => !used.Contains(go)).ToArray();
+        return (Array.Empty<GameObject>(), top, bottom, shoes, accessories);
     }
 
     private static List<ModularPaletteBuilder.PaletteSlot> RoleSlots(IReadOnlyList<Renderer> renderers,

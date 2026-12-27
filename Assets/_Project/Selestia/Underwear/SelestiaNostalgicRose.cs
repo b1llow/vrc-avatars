@@ -30,12 +30,13 @@ internal static class SelestiaNostalgicRose
     private static readonly string[] BodyShapes = { "Breast_big", "Breast_small", "Waist_corset" };
     private static readonly string[] UpperKeywords =
     {
-        "上衣", "连衣裙", "连体衣", "内搭", "胸罩", "Top", "Bra", "Dress", "Bodysuit", "Kimono", "Sailor", "Shirt", "Bustier"
+        "上衣", "连衣裙", "连体衣", "内搭", "胸罩", "Top", "Bra", "Dress", "Bodysuit", "Kimono", "Shirt", "Bustier"
     };
     private static readonly string[] LowerKeywords =
     {
-        "下装", "裙子", "裙摆", "连衣裙", "连体衣", "内裤", "Skirt", "Bottom", "Pants", "Shorts", "Panty", "Dress", "Bodysuit", "Kimono", "SELESTIA_costume"
+        "下装", "裙子", "裙摆", "连衣裙", "连体衣", "内裤", "Skirt", "Bottom", "Lower", "Pants", "Shorts", "Panty", "Under Wear", "Underwear", "Dress", "Bodysuit", "Kimono", "SELESTIA_costume"
     };
+    private static readonly string[] AccessoryExclusions = { "饰带", "Chain", "Strap", "Belt" };
 
     internal static readonly string[] FabricPaths = new[] { 7 }.Concat(Enumerable.Range(0, 15).Where(i => i != 7))
         .Select(i => Folder + "flower lace/lingerie set selestia_" + i + ".prefab")
@@ -135,24 +136,51 @@ internal static class SelestiaNostalgicRose
         ModularMenuBuilder.ProxySubmenu(menu, EffectsMenu, particleModule.gameObject);
     }
 
+    private static (bool Upper, bool Lower) FallbackRole(string childName, ModularAvatarMenuItem item)
+    {
+        if (MatchesAny(childName, AccessoryExclusions) || MatchesAny(item.Control.name, AccessoryExclusions))
+            return (false, false);
+        bool upper = MatchesAny(childName, UpperKeywords) || MatchesAny(item.Control.name, UpperKeywords);
+        bool lower = MatchesAny(childName, LowerKeywords) || MatchesAny(item.Control.name, LowerKeywords);
+        string param = item.Control.parameter?.name;
+        if (string.Equals(param, "Top", StringComparison.OrdinalIgnoreCase)) upper = true;
+        if (string.Equals(param, "SELESTIA_costume", StringComparison.OrdinalIgnoreCase)) lower = true;
+        return (upper, lower);
+    }
+
+    private static List<(GameObject Target, bool Active)> FallbackTargets(Transform rig, bool upper, bool lower)
+    {
+        var targets = new List<(GameObject Target, bool Active)>();
+        if (upper) targets.AddRange(Fallbacks(rig, true).Select(part => (part, true)));
+        if (lower) targets.AddRange(Fallbacks(rig, false).Select(part => (part, true)));
+        return targets;
+    }
+
     private static void AttachFallbackToggles(Transform clothingMenu, Transform rig)
     {
+        var fallbackSet = new HashSet<GameObject>(AllFallbacks(rig));
         foreach (Transform child in clothingMenu)
         {
             if (child.name == Menu) continue;
             var item = child.GetComponent<ModularAvatarMenuItem>();
             if (!item || item.Control.type != Control.ControlType.Toggle) continue;
-            bool upper = MatchesAny(child.name, UpperKeywords) || MatchesAny(item.Control.name, UpperKeywords) ||
-                         MatchesAny(item.Control.parameter?.name, UpperKeywords);
-            bool lower = MatchesAny(child.name, LowerKeywords) || MatchesAny(item.Control.name, LowerKeywords) ||
-                         MatchesAny(item.Control.parameter?.name, LowerKeywords);
-            if (!upper && !lower) continue;
-            var targets = new List<(GameObject Target, bool Active)>();
-            if (upper) targets.AddRange(Fallbacks(rig, true).Select(part => (part, true)));
-            if (lower) targets.AddRange(Fallbacks(rig, false).Select(part => (part, true)));
-            if (item.GetComponents<ModularAvatarObjectToggle>().Any(rule =>
-                    ModularWardrobeBuilder.RuleMatches(rule, true, targets))) continue;
-            ModularWardrobeBuilder.ObjectRule(item.gameObject, true, targets);
+            var (upper, lower) = FallbackRole(child.name, item);
+            var targets = FallbackTargets(rig, upper, lower);
+            var existing = item.GetComponents<ModularAvatarObjectToggle>()
+                .Where(rule => rule.Inverted && rule.Objects.Any(o => fallbackSet.Contains(o.Object.Get(rule))))
+                .ToArray();
+            bool kept = false;
+            foreach (var rule in existing)
+            {
+                if (!kept && targets.Count > 0 && ModularWardrobeBuilder.RuleMatches(rule, true, targets))
+                {
+                    kept = true;
+                    continue;
+                }
+                UnityEngine.Object.DestroyImmediate(rule);
+            }
+            if (targets.Count > 0 && !kept)
+                ModularWardrobeBuilder.ObjectRule(item.gameObject, true, targets);
         }
     }
 
@@ -261,6 +289,24 @@ internal static class SelestiaNostalgicRose
         // Ensure Nostalgic Rose submenu is last in its clothing menu so its rule takes precedence.
         if (menu.GetSiblingIndex() != menu.parent.childCount - 1)
             throw new InvalidDataException("The Nostalgic Rose menu must be the last entry in " + menu.parent.name + ".");
+
+        // Verify no toggle under the clothing menu triggers mismatched Nostalgic Rose fallbacks.
+        var fallbackSet = new HashSet<GameObject>(AllFallbacks(rig));
+        foreach (Transform child in menu.parent)
+        {
+            if (child == menu) continue;
+            var item = child.GetComponent<ModularAvatarMenuItem>();
+            if (!item || item.Control.type != Control.ControlType.Toggle) continue;
+            var fallbackRules = item.GetComponents<ModularAvatarObjectToggle>()
+                .Where(rule => rule.Inverted && rule.Objects.Any(o => fallbackSet.Contains(o.Object.Get(rule))))
+                .ToArray();
+            if (fallbackRules.Length == 0) continue;
+            var (upper, lower) = FallbackRole(child.name, item);
+            var expectedTargets = FallbackTargets(rig, upper, lower);
+            if (expectedTargets.Count == 0 || fallbackRules.Length != 1 ||
+                !ModularWardrobeBuilder.RuleMatches(fallbackRules[0], true, expectedTargets))
+                throw new InvalidDataException("Mismatched Nostalgic Rose fallback toggle on " + child.name + ".");
+        }
 
         // MA applies the rule that comes last in hierarchy order. Outfit switches that show these undergarments
         // must come before the stock/off entry, so that it can suppress the unselected set.

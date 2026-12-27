@@ -95,19 +95,28 @@ internal abstract class ShinanoBoothOutfitBase : IShinanoOutfit
     }
 
     // Returns up to maxColors Material Setter slots for the combined wardrobe's shared color parameter.
-    internal virtual List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors) =>
+    public virtual List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors) =>
         new List<ModularPaletteBuilder.PaletteSlot>();
 
     // Categorizes this outfit's toggleable renderers into the 5 shared wardrobe slots.
-    internal virtual (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+    public virtual (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
         WardrobeCategories(Transform outfit)
     {
         var all = DiscoverSkinnedMeshes(outfit);
-        return (Array.Empty<GameObject>(),
-            all.Where(r => MatchesAny(r.name, "top", "shirt", "sailor", "dress", "bodysuit", "kimono", "upper")).Select(r => r.gameObject).ToArray(),
-            all.Where(r => MatchesAny(r.name, "skirt", "bottom", "panties", "shorts", "lower")).Select(r => r.gameObject).ToArray(),
-            all.Where(r => MatchesAny(r.name, "shoe", "boot", "heel", "sandal")).Select(r => r.gameObject).ToArray(),
-            Array.Empty<GameObject>());
+        var outer = all.Where(r => MatchesAny(r.name, "outer", "jacket", "coat", "cardigan", "cordigan", "blazer", "haori"))
+            .Select(r => r.gameObject).ToArray();
+        var used = new HashSet<GameObject>(outer);
+        var bottom = all.Where(r => !used.Contains(r.gameObject) && MatchesAny(r.name, "skirt", "bottom", "panties", "shorts", "lower"))
+            .Select(r => r.gameObject).ToArray();
+        used.UnionWith(bottom);
+        var top = all.Where(r => !used.Contains(r.gameObject) && MatchesAny(r.name, "top", "shirt", "sailor", "dress", "bodysuit", "kimono"))
+            .Select(r => r.gameObject).ToArray();
+        used.UnionWith(top);
+        var shoes = all.Where(r => !used.Contains(r.gameObject) && MatchesAny(r.name, "shoe", "boot", "heel", "sandal", "loafer", "lofa", "geta", "sanmaiba", "sock"))
+            .Select(r => r.gameObject).ToArray();
+        used.UnionWith(shoes);
+        var accessories = all.Select(r => r.gameObject).Where(go => !used.Contains(go)).ToArray();
+        return (outer, top, bottom, shoes, accessories);
     }
 
     protected static bool MatchesAny(string name, params string[] tokens) =>

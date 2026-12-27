@@ -87,7 +87,7 @@ internal sealed class ShinanoHoukagoDistortionOutfit : ShinanoBoothOutfitBase
         ValidateClothChangeWidths(context.OutfitRoot);
     }
 
-    internal override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
+    public override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
     {
         var prefabs = VariantPaths.Take(Math.Max(2, maxColors)).Select(LoadPrefab).ToArray();
         var targets = outfit.GetComponentsInChildren<Renderer>(true)
@@ -96,6 +96,27 @@ internal sealed class ShinanoHoukagoDistortionOutfit : ShinanoBoothOutfitBase
             .ToArray();
         var maps = prefabs.Select(v => ModularPaletteBuilder.MapByPath(outfit, v, targets)).ToArray();
         return ModularPaletteBuilder.ChangingSlots(maps, outfit.name);
+    }
+
+    public override (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+        WardrobeCategories(Transform outfit)
+    {
+        var meshes = DiscoverSkinnedMeshes(outfit,
+            t => HasAncestorNamed(t, "HandItem") || HasAncestorNamed(t, "Gimmick"));
+        var outer = meshes.Where(m => MatchesAny(m.name, "cordigan", "cardigan", "blazer", "jacket", "outer"))
+            .Select(m => m.gameObject).ToArray();
+        var used = new HashSet<GameObject>(outer);
+        var bottom = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "skirt", "bottom", "short", "pant", "lower"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(bottom);
+        var top = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "top", "shirt", "sailor"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(top);
+        var shoes = meshes.Where(m => !used.Contains(m.gameObject) && MatchesAny(m.name, "shoe", "loafer", "lofa", "boot", "sock"))
+            .Select(m => m.gameObject).ToArray();
+        used.UnionWith(shoes);
+        var accessories = meshes.Select(m => m.gameObject).Where(go => !used.Contains(go)).ToArray();
+        return (outer, top, bottom, shoes, accessories);
     }
 
     private static bool HasAncestorNamed(Transform t, string name)

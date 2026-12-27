@@ -30,7 +30,12 @@ public static class SelestiaOutfitVariants
     internal static string Output(string key) => SelestiaAvatars.For(key).OutputDirectory;
 
     [MenuItem("Selestia/Wardrobe/Prepare All Outfit Modules")]
-    public static void PrepareAllModules()
+    public static void PrepareAllModules() => PrepareModules(SelestiaAvatars.All, includeDrafts: false);
+
+    [MenuItem("Selestia/Wardrobe/Prepare All Outfit Modules Including Drafts")]
+    public static void PrepareAllModulesIncludingDrafts() => PrepareModules(SelestiaAvatars.AllWithDrafts, includeDrafts: true);
+
+    private static void PrepareModules(IReadOnlyList<SelestiaAvatar> targets, bool includeDrafts)
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Prepare outfits in Edit Mode");
         // Batch mode starts with an empty untitled scene. The unsaved-edits guard still applies in both modes.
@@ -41,14 +46,15 @@ public static class SelestiaOutfitVariants
         string selectedPath = selected ? AnimationUtility.CalculateTransformPath(selected, null) : null;
         try
         {
-            foreach (var definition in SelestiaAvatars.All)
+            foreach (var definition in targets)
             {
                 string reason = Mismatch(definition, definition.ScenePath);
                 if (reason == null) continue;
                 Debug.Log("Recomposing " + definition.Key + " because " + reason);
                 Prepare(definition, activate: false);
             }
-            ValidateAll();
+            if (includeDrafts) ValidateAllIncludingDrafts();
+            else ValidateAll();
         }
         finally
         {

@@ -74,9 +74,24 @@ internal sealed class ShinanoVelvetCurseOutfit : ShinanoBoothOutfitBase
         InstallIntPalette(controls, parameters, ColorParameter, Colors, slots, PaletteMenu, bitWidth: 3);
     }
 
-    internal override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
+    public override List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
     {
         var prefabs = VariantPaths.Take(Math.Max(2, maxColors)).Select(LoadPrefab).ToArray();
         return ModularPaletteBuilder.SlotsFromVariants(outfit, prefabs);
+    }
+
+    public override (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+        WardrobeCategories(Transform outfit)
+    {
+        var meshes = DiscoverSkinnedMeshes(outfit);
+        var top = meshes.Where(m => string.Equals(m.name, "Dress", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.gameObject).ToArray();
+        var bottom = meshes.Where(m => string.Equals(m.name, "Panties", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.gameObject).ToArray();
+        var shoes = meshes.Where(m => string.Equals(m.name, "Shoes", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.gameObject).ToArray();
+        var used = new HashSet<GameObject>(top.Concat(bottom).Concat(shoes));
+        var accessories = meshes.Select(m => m.gameObject).Where(go => !used.Contains(go)).ToArray();
+        return (Array.Empty<GameObject>(), top, bottom, shoes, accessories);
     }
 }

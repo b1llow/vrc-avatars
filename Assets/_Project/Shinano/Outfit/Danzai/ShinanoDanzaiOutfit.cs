@@ -92,6 +92,34 @@ internal sealed class ShinanoDanzaiOutfit : IShinanoOutfit
         context.Avatar.transform.Find(PartsMenu + "/" + Controls) ??
         throw new InvalidDataException("Missing clothing parts controls on " + context.Avatar.name);
 
+    public List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors)
+    {
+        var prefabs = Colors.Take(Math.Max(2, maxColors))
+            .Select(name => AssetDatabase.LoadAssetAtPath<GameObject>(Vendor + "Shinano/" + name + ".prefab")
+                ?? throw new InvalidDataException("Missing Shinano outfit palette " + name)).ToArray();
+        return ModularPaletteBuilder.SlotsFromVariants(outfit, prefabs, material =>
+            AssetDatabase.GetAssetPath(material).StartsWith(Vendor + "_MaterialPack/", StringComparison.Ordinal));
+    }
+
+    public (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+        WardrobeCategories(Transform outfit)
+    {
+        GameObject[] FindActive(params string[] names) => names
+            .Select(name => outfit.Find(name))
+            .Where(child => child && child.gameObject.activeSelf && child.GetComponent<SkinnedMeshRenderer>())
+            .Select(child => child.gameObject)
+            .ToArray();
+        return (
+            FindActive("Arm Drape"),
+            FindActive("Upper Cloth 1", "Upper Cloth 2"),
+            FindActive("Lower Cloth 1", "Lower Cloth 2", "Front Drape", "Back Drape",
+                "Side Drape L", "Side Drape R", "Upper Leg Drape L", "Upper Leg Drape R"),
+            FindActive("Highheel"),
+            FindActive("Head Acc", "Earrings", "Neck Cloth 1", "Neck Cloth 2", "Waist Ring", "Belly Chain",
+                "Finger Ring", "Upper Arm Bungle", "Lower Arm Bungle",
+                "Leg Band L", "Leg Bangle", "Leg Upper Band L", "Leg Upper Band R "));
+    }
+
     public void ApplySceneFit(ShinanoOutfitContext context)
     {
     }
