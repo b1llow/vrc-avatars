@@ -189,9 +189,30 @@ def _sanitize_cache_status(value: str | None) -> str:
     return stripped if _CACHE_STATUS_RE.fullmatch(stripped) else "-"
 
 
+def _unlink_quiet(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _set_response_timeout(response, value: float) -> None:
+    fp = getattr(response, "fp", None)
+    raw = getattr(fp, "raw", None)
+    for target in (getattr(raw, "_sock", None), getattr(fp, "_sock", None), raw, fp, response):
+        setter = getattr(target, "settimeout", None)
+        if callable(setter):
+            try:
+                setter(value)
+            except OSError:
+                pass
+            return
+
+
 def worker_get(base: str, headers: dict[str, str], digest: str, size: int, path: Path,
                transfer: Transfer | None = None, *, retries: int = 2,
-               retry_delay: float = 2.0, timeout: float = 120.0) -> None:
+               retry_delay: float = 2.0, timeout: float = 120.0,
+               attempt_timeout: float = 1800.0) -> None:
     check_hash(digest)
     if type(size) is not int or size <= 0:
         raise ValueError("Expected a positive download size")
@@ -204,8 +225,13 @@ def worker_get(base: str, headers: dict[str, str], digest: str, size: int, path:
         req = urllib.request.Request(url, headers=headers, method="GET")
         retryable = False
         failure = None
+        deadline = time.monotonic() + attempt_timeout
+        dst = None
         try:
-            with opener.open(req, timeout=timeout) as response:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("BOOTH worker timed out")
+            with opener.open(req, timeout=min(timeout, remaining)) as response:
                 encoding = (response.headers.get("Content-Encoding") or "").strip().lower()
                 if encoding not in ("", "identity"):
                     raise MirrorError("BOOTH worker returned unexpected Content-Encoding")
@@ -219,15 +245,37 @@ def worker_get(base: str, headers: dict[str, str], digest: str, size: int, path:
 
                 hasher = hashlib.sha256()
                 received = 0
-                with path.open("wb") as dst:
-                    while chunk := response.read(min(1024 * 1024, size - received + 1)):
-                        received += len(chunk)
-                        if received > size:
-                            raise MirrorError("BOOTH worker transfer exceeds pinned size")
-                        hasher.update(chunk)
+                reader = getattr(response, "read1", response.read)
+                try:
+                    dst = path.open("wb")
+                except OSError:
+                    raise MirrorError("BOOTH worker local storage error") from None
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("BOOTH worker timed out")
+                    _set_response_timeout(response, min(timeout, remaining))
+                    chunk = reader(min(1024 * 1024, size - received + 1))
+                    if not chunk:
+                        break
+                    received += len(chunk)
+                    if received > size:
+                        raise MirrorError("BOOTH worker transfer exceeds pinned size")
+                    hasher.update(chunk)
+                    try:
                         dst.write(chunk)
-                        if transfer:
-                            transfer.update(received)
+                    except OSError:
+                        raise MirrorError("BOOTH worker local storage error") from None
+                    if transfer:
+                        transfer.update(received)
+                    if received < size and time.monotonic() >= deadline:
+                        raise TimeoutError("BOOTH worker timed out")
+                handle = dst
+                dst = None
+                try:
+                    handle.close()
+                except OSError:
+                    raise MirrorError("BOOTH worker local storage error") from None
                 if received < size:
                     retryable = True
                     failure = MirrorError("BOOTH worker incomplete transfer")
@@ -238,10 +286,22 @@ def worker_get(base: str, headers: dict[str, str], digest: str, size: int, path:
                         transfer.finish(cache_status)
                     return
         except MirrorError:
-            path.unlink(missing_ok=True)
+            if dst is not None:
+                try:
+                    dst.close()
+                except OSError:
+                    pass
+                dst = None
+            _unlink_quiet(path)
             raise
         except urllib.error.HTTPError as err:
-            path.unlink(missing_ok=True)
+            if dst is not None:
+                try:
+                    dst.close()
+                except OSError:
+                    pass
+                dst = None
+            _unlink_quiet(path)
             code = int(err.code)
             try:
                 err.close()
@@ -259,15 +319,33 @@ def worker_get(base: str, headers: dict[str, str], digest: str, size: int, path:
             else:
                 raise MirrorError(f"BOOTH worker returned HTTP {code}") from None
         except TimeoutError:
-            path.unlink(missing_ok=True)
+            if dst is not None:
+                try:
+                    dst.close()
+                except OSError:
+                    pass
+                dst = None
+            _unlink_quiet(path)
             retryable = True
             failure = MirrorError("BOOTH worker timed out")
         except (urllib.error.URLError, http.client.HTTPException, OSError):
-            path.unlink(missing_ok=True)
+            if dst is not None:
+                try:
+                    dst.close()
+                except OSError:
+                    pass
+                dst = None
+            _unlink_quiet(path)
             retryable = True
             failure = MirrorError("BOOTH worker network error")
+        finally:
+            if dst is not None:
+                try:
+                    dst.close()
+                except OSError:
+                    pass
 
-        path.unlink(missing_ok=True)
+        _unlink_quiet(path)
         if not retryable or attempt >= retries:
             raise failure
         time.sleep(retry_delay * (attempt + 1))

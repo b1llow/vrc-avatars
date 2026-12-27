@@ -285,8 +285,9 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(scene.read_bytes(), changed)
 
     def test_editor_does_not_inherit_download_secrets(self):
-        environment = {"BOOTH_WORKER_URL": "secret", "CF_ACCESS_CLIENT_ID": "secret",
-                       "CF_ACCESS_CLIENT_SECRET": "secret", "TRITURBO_VPM_HEADER": "private",
+        environment = {"MEGA_FOLDER_LINK": "secret", "BOOTH_WORKER_URL": "secret",
+                       "CF_ACCESS_CLIENT_ID": "secret", "CF_ACCESS_CLIENT_SECRET": "secret",
+                       "TRITURBO_VPM_HEADER": "private",
                        "TRITURBO_VPM_URL": "listing", "AVATAR_RELEASE_BINDINGS": "sensitive",
                        "AVATAR_OVERLAY_URI": "local", "AVATAR_COMPANION_URI": "private",
                        "UNITY_CACHE_KEY": "private", "PATH": "tools"}

@@ -24,7 +24,7 @@ if (!$CheckOnly) {
         }
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }
-    foreach ($name in @('CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET')) {
+    foreach ($name in @('MEGA_FOLDER_LINK','CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET')) {
         $inputs[$name] = [Environment]::GetEnvironmentVariable($name)
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }

@@ -45,7 +45,7 @@ def run_editor(editor: Path, project: Path, args: list[str], *, progress: Callab
     command = [str(editor), "-batchmode", "-projectPath", str(project),
                "-buildTarget", "Win64", "-force-d3d11", *args]
     # Import-time Editor scripts should not inherit credentials used only for downloading packages.
-    private = {"BOOTH_WORKER_URL", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET",
+    private = {"MEGA_FOLDER_LINK", "BOOTH_WORKER_URL", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET",
                "TRITURBO_VPM_URL", "TRITURBO_VPM_HEADER",
                "AVATAR_RELEASE_BINDINGS", "AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI", "UNITY_CACHE_KEY",
                "UAM_PROJECT", "UAM_KEY_ID", "UAM_KEY_SECRET", "UAM_AGE_IDENTITY"}

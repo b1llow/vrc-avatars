@@ -19,6 +19,7 @@ powershell.exe -NoProfile -NonInteractive -File "$(cygpath -aw Tools/BuildAutoma
 
 # UBA keeps this file open. Append through Cygwin to share the existing handle.
 printf '%s\n' \
+    'MEGA_FOLDER_LINK=' \
     'BOOTH_WORKER_URL=' \
     'CF_ACCESS_CLIENT_ID=' \
     'CF_ACCESS_CLIENT_SECRET=' \

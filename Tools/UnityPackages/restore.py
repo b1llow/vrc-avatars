@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tarfile
 import tempfile
+import urllib.parse
 import zipfile
 
 from Tools.UnityPackages import archives, overlay, purchases
@@ -95,7 +96,7 @@ def stage(project: Path, scratch: Path, sources, assets, edits, missing, downloa
     worker_pkgs = []
     archive_planned = []
     for source, selected in planned:
-        if local is None and downloads.booth is None and source.uri.startswith("booth:///"):
+        if local is None and downloads.booth is None and urllib.parse.urlsplit(source.uri).scheme == "booth":
             worker_pkgs.extend(selected)
         else:
             archive_planned.append((source, selected))
@@ -203,7 +204,8 @@ def main(argv=None):
                 licensed=args.licensed_project, purchase_dir=args.purchases_dir)
     except (ValueError, OSError, tarfile.TarError, zipfile.BadZipFile, KeyError, TypeError) as exc:
         private = (os.getenv("GITHUB_ACTIONS") or os.getenv("UCB_BUILD_NUMBER")
-                   or os.getenv("AVATAR_OVERLAY_URI") or os.getenv("BOOTH_WORKER_URL"))
+                   or os.getenv("MEGA_FOLDER_LINK") or os.getenv("AVATAR_OVERLAY_URI")
+                   or os.getenv("BOOTH_WORKER_URL"))
         detail = type(exc).__name__ if private and not isinstance(exc, MirrorError) else str(exc)
         print(f"UnityPackage restore failed: {detail}", file=sys.stderr)
         return 1

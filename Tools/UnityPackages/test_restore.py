@@ -1,5 +1,6 @@
 """These fixtures contain no licensed assets, network access or Unity installation."""
 
+import errno
 import hashlib
 import io
 import json
@@ -215,6 +216,18 @@ class RestoreTests(unittest.TestCase):
             restore(self.root)
         self.assertFalse((self.root / ASSET).exists())
 
+    def test_collision_and_edits_are_preserved(self):
+        conflict = self.root / "Assets/another.mat.meta"
+        conflict.write_bytes(META)
+        with self.assertRaisesRegex(ValueError, "GUID collision"):
+            restore(self.root)
+        conflict.unlink()
+        restore(self.root)
+        (self.root / ASSET).write_bytes(b"private edit")
+        with self.assertRaisesRegex(ValueError, "Modified asset"):
+            restore(self.root)
+        self.assertEqual((self.root / ASSET).read_bytes(), b"private edit")
+
     def test_rejects_malicious_names_and_duplicates(self):
         for uri in ("mega://booth/file.tar.zst", "booth://host/file.tzst",
                     "booth:///%2e%2e/x", "booth:///x%5Cy", "booth:///x?a=1",
@@ -314,6 +327,114 @@ class RestoreTests(unittest.TestCase):
         self.assertNotIn("secret", output.getvalue())
         self.assertNotIn("Model.unitypackage", output.getvalue())
         self.assertEqual((self.root / ASSET).read_bytes(), b"updated\n")
+
+    def test_single_slash_booth_uri_routes_consistently(self):
+        raw_pkg = tar_bytes(self.outputs, "w")
+        pkg_sha = digest(raw_pkg)
+        outer_tar = tar_bytes([("12345 - Model/Model.unitypackage", raw_pkg)], "w")
+        tzst_file = self.mirror / "12345 - Model.tzst"
+        tzst_file.write_bytes(b"single-slash-tzst")
+        self.source = dict(uri="booth:/" + quote(tzst_file.name),
+                           sha256=digest(b"single-slash-tzst"),
+                           size=len(b"single-slash-tzst"))
+        self.pkg = dict(key="outfit", members=["12345 - Model/Model.unitypackage"],
+                        sha256=pkg_sha, size=len(raw_pkg))
+        self.write_source()
+
+        requests = []
+
+        def fake_open(req, timeout=None):
+            requests.append(req)
+            return FakeHTTPResponse(raw_pkg, {"Content-Length": str(len(raw_pkg))})
+
+        env = {"BOOTH_WORKER_URL": "https://worker.example.invalid"}
+        with patch("os.environ", env), patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = fake_open
+            restore(self.root, cache=False)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].full_url, f"https://worker.example.invalid/sha={pkg_sha}")
+
+        (self.root / ASSET).unlink()
+        (self.root / (ASSET + ".meta")).unlink()
+        with patch.object(archives, "decompress", side_effect=lambda _: io.BytesIO(outer_tar)):
+            restore(self.root, booth=self.mirror)
+            restore(self.root, check=True)
+
+    def test_worker_local_storage_error_does_not_retry(self):
+        data = b"unitypackage-payload"
+        sha = digest(data)
+        dest = self.root / "disk-full.bin"
+        base = "https://worker.example.invalid"
+
+        class FullWriter:
+            def write(self, _chunk):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            def close(self):
+                pass
+
+        original_open = Path.open
+
+        def fake_open(path_self, mode="r", *args, **kwargs):
+            if path_self == dest and "w" in mode:
+                return FullWriter()
+            return original_open(path_self, mode, *args, **kwargs)
+
+        with patch("urllib.request.build_opener") as opener, patch.object(Path, "open", fake_open), \
+                patch("time.sleep") as sleep:
+            opener.return_value.open.return_value = FakeHTTPResponse(data, {"Content-Length": str(len(data))})
+            with self.assertRaisesRegex(sources.MirrorError, "local storage"):
+                sources.worker_get(base, {}, sha, len(data), dest, retries=2, retry_delay=0)
+            self.assertEqual(opener.return_value.open.call_count, 1)
+            sleep.assert_not_called()
+            self.assertFalse(dest.exists())
+
+    def test_worker_attempt_deadline_bounds_trickling_response(self):
+        data = b"abcdefghij"
+        sha = digest(data)
+        dest = self.root / "trickle.bin"
+        base = "https://worker.example.invalid"
+        now = [0.0]
+        timeouts = []
+        read1_calls = []
+
+        class TricklingResponse:
+            def __init__(self):
+                self.headers = {"Content-Length": str(len(data))}
+                self._offset = 0
+
+            def settimeout(self, value):
+                timeouts.append(value)
+
+            def read(self, _size=-1):
+                raise AssertionError("Expected incremental read1")
+
+            def read1(self, _size=-1):
+                read1_calls.append(_size)
+                now[0] += 2.0
+                if self._offset >= len(data):
+                    return b""
+                chunk = data[self._offset:self._offset + 1]
+                self._offset += 1
+                return chunk
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with patch("urllib.request.build_opener") as opener, \
+                patch.object(sources.time, "monotonic", side_effect=lambda: now[0]):
+            opener.return_value.open.return_value = TricklingResponse()
+            with self.assertRaisesRegex(sources.MirrorError, "timed out"):
+                sources.worker_get(base, {}, sha, len(data), dest, retries=0,
+                                   timeout=120.0, attempt_timeout=5.0)
+        self.assertTrue(read1_calls)
+        self.assertTrue(timeouts)
+        self.assertTrue(all(t <= 5.0 for t in timeouts))
+        self.assertGreater(timeouts[0], timeouts[-1])
+        self.assertFalse(dest.exists())
 
     def test_worker_errors_redirect_retry_and_integrity_checks(self):
         data = b"unitypackage-payload"

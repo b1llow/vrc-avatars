@@ -65,6 +65,15 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("https://booth.pm/ja/items/12345  model  archive", log)
         self.assertIn("0 unresolved", log)
 
+    def test_single_slash_booth_uri_label(self):
+        lock_path = self.project / lock.LOCK
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+        data["dependencies"][0]["uri"] = "booth:/12345%20-%20sample.tzst"
+        lock_path.write_text(json.dumps(data), encoding="utf-8")
+        status, log = self.run_offline({})
+        self.assertEqual(status, 0)
+        self.assertIn("https://booth.pm/ja/items/12345  model  archive", log)
+
     def test_report_all_missing_categories_and_never_print_private_fields(self):
         (self.purchases / "download").unlink()
         (self.project / overlay.LOCAL).write_bytes(b"bad")
