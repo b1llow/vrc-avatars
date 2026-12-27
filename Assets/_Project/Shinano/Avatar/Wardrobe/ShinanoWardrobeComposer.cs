@@ -449,8 +449,12 @@ internal static class ShinanoWardrobeComposer
         public string RootName => WardrobeRootName;
         public bool InstallOutfit(ShinanoOutfitContext context) => false;
         public bool UpgradeOutfit(ShinanoOutfitContext context) => false;
-        public void ApplySceneFit(ShinanoOutfitContext context) { }
-        public void ValidateOutfit(ShinanoOutfitContext context) { }
+        public void ApplySceneFit(ShinanoOutfitContext context)
+        {
+        }
+        public void ValidateOutfit(ShinanoOutfitContext context)
+        {
+        }
         public Transform PartControls(ShinanoOutfitContext context) =>
             context.Avatar.transform.Find(PartsMenu + "/" + ControlsName) ??
             throw new InvalidDataException("Missing wardrobe controls on " + context.Avatar.name);
