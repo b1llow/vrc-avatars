@@ -328,6 +328,15 @@ class RestoreTests(unittest.TestCase):
         self.assertNotIn("Model.unitypackage", output.getvalue())
         self.assertEqual((self.root / ASSET).read_bytes(), b"updated\n")
 
+    def test_worker_progress_does_not_reflect_private_cache_labels(self):
+        data = b"package"
+        transfer = sources.Transfer(len(data), 1, 1, 0, len(data))
+        with patch("urllib.request.build_opener") as opener, patch("sys.stdout", new_callable=io.StringIO) as log:
+            opener.return_value.open.return_value = FakeHTTPResponse(data, {"CF-Cache-Status": "private-mirror"})
+            sources.worker_get("https://worker.invalid", {}, digest(data), len(data), self.root / "pkg", transfer)
+        self.assertIn("cf-cache -", log.getvalue())
+        self.assertNotIn("private-mirror", log.getvalue().lower())
+
     def test_single_slash_booth_uri_routes_consistently(self):
         raw_pkg = tar_bytes(self.outputs, "w")
         pkg_sha = digest(raw_pkg)

@@ -27,9 +27,13 @@ class PublicReviewTests(unittest.TestCase):
                       b"cloudProject" + b"Id: linked", b"version https://" + b"git-lfs.github.com/spec/v1",
                       b"https://" + b"name:pass@example.invalid", b"c:" + b"/Users" + b"/member/Downloads",
                       b"-----BEGIN " + b"PRIVATE KEY-----", b"https://mega.nz/" + b"folder/test#sensitive",
-                      b"0" * 32 + b".access"]:
+                      b"0" * 32 + b".access", b"CF-Access-Client-Secret: " + b"a" * 64,
+                      b'"CF-Access-Client-Secret": "' + b"a" * 64 + b'"']:
             with self.subTest(kind=value[:3]), self.assertRaises(ValueError):
                 v.check_file("README.md", value)
+
+    def test_worker_header_from_environment_is_not_a_literal(self):
+        v.check_file("README.md", b'CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}')
 
     def test_class_declaration_is_not_a_credential(self):
         v.check_file("Assets/_Project/Example.cs", b"class ExamplePassword : IAuthenticationProvider {}")
@@ -48,7 +52,8 @@ class PublicReviewTests(unittest.TestCase):
         good = json.dumps({"dependencies": [{"uri": "booth:///12345%20-%20Model.tzst"}]}).encode()
         v.check_file("Packages/unitypackage-lock.json", good)
         for bad_uri in ("mega://booth/12345.tar.zst", "https://example.invalid/12345.tzst",
-                        "booth://host/12345.tzst", "booth://12345.tzst"):
+                        "booth://host/12345.tzst", "booth://12345.tzst", "booth:///",
+                        "booth:///%2e%2e/12345.tzst", "booth:///a%5c12345.tzst"):
             with self.subTest(uri=bad_uri), self.assertRaises(ValueError):
                 payload = json.dumps({"dependencies": [{"uri": bad_uri}]}).encode()
                 v.check_file("Packages/unitypackage-lock.json", payload)

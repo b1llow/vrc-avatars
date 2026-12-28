@@ -19,7 +19,8 @@ import urllib.request
 WORKER_USER_AGENT = "vrc-avatars-restore/1"
 _INTERVAL = 15
 _RETRYABLE_HTTP = frozenset({429, 500, 502, 503, 504})
-_CACHE_STATUS_RE = re.compile(r"[A-Za-z-]{1,24}")
+_CACHE_STATUSES = frozenset({"HIT", "MISS", "EXPIRED", "STALE", "BYPASS", "REVALIDATED", "UPDATING", "DYNAMIC",
+                             "NONE", "UNKNOWN", "NONE/UNKNOWN"})
 
 
 def sha256(path: Path) -> str:
@@ -183,10 +184,8 @@ class Transfer:
 
 
 def _sanitize_cache_status(value: str | None) -> str:
-    if not value:
-        return "-"
-    stripped = value.strip()
-    return stripped if _CACHE_STATUS_RE.fullmatch(stripped) else "-"
+    status = (value or "").strip().upper()
+    return status if status in _CACHE_STATUSES else "-"
 
 
 def _unlink_quiet(path: Path) -> None:

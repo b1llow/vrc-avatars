@@ -11,6 +11,7 @@ import zipfile
 from Tools.AvatarRelease import bindings
 from Tools.PublicProject import companion, verify
 from Tools.UnityPackages import restore as imports
+from Tools.UnityPackages.sources import MirrorError
 from Tools.VpmPackages.restore import editor_open
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,7 +97,7 @@ def main(argv=None):
                                                            "BOOTH_WORKER_URL", "CF_ACCESS_CLIENT_ID",
                                                            "CF_ACCESS_CLIENT_SECRET", "GITHUB_ACTIONS",
                                                            "UCB_BUILD_NUMBER"))
-        safe = isinstance(exc, PackageError) or isinstance(exc, ValueError) and not confidential
+        safe = isinstance(exc, (PackageError, MirrorError)) or isinstance(exc, ValueError) and not confidential
         reason = str(exc) if safe else type(exc).__name__
         print(f"Prepare failed: {reason}", file=sys.stderr)
         return 1
