@@ -263,9 +263,18 @@ public static class AvatarReleaseBatch
         string.Equals(scene, otherScene, StringComparison.OrdinalIgnoreCase) &&
         (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(otherRoot) || root == otherRoot);
 
+    // Assets installed only on the build clone are not dependencies of the serialized scene.
+    internal static Hash128 SceneHash(string path, IReadOnlyList<string> additionalAssets)
+    {
+        var hash = AssetDatabase.GetAssetDependencyHash(path);
+        if (additionalAssets != null)
+            foreach (string asset in additionalAssets) hash.Append(AssetDatabase.GetAssetDependencyHash(asset).ToString());
+        return hash;
+    }
+
     internal static string Fingerprint(AvatarReleaseTarget target)
     {
-        var scene = AssetDatabase.GetAssetDependencyHash(target.ScenePath);
+        var scene = SceneHash(target.ScenePath, target.AdditionalBuildAssets);
         string cover = string.IsNullOrEmpty(target.CoverPath) ? "" : Hash(File.ReadAllBytes(target.CoverPath));
         return scene + "|" + cover;
     }

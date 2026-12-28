@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using nadena.dev.modular_avatar.core;
 using UnityEditor;
 using UnityEngine;
 
@@ -42,7 +40,6 @@ internal static class SelestiaDanzaiSailorFit
             ModularRigUtility.SyncBlendshapesToBody(renderer, body, BodyShapes);
 
         var module = new SelestiaVariantClothes(outfit, folder);
-        var parameters = module.Menu.GetComponent<ModularAvatarParameters>();
         const string reset = "SV_DanzaiSailor_Wear";
         module.AddResetButton(reset, "穿全套");
 
@@ -61,25 +58,25 @@ internal static class SelestiaDanzaiSailorFit
         // Main Sailor theme palette (17 entries, 5-bit saved Int).
         var mainFiles = MainThemeOrder.Select(i => Materials + "_Sailor Material/A " + i + ".mat").ToArray();
         var mainLabels = MainThemeOrder.Select(i => i == 2 ? "默认 (A 2)" : "A " + i).ToArray();
-        AddRolePalette(module.Menu.transform, parameters, renderers,
-            "配色", "SV_DanzaiSailor_Color", 5, mainFiles, mainLabels);
+        AddRolePalette(module, module.Menu.transform, renderers,
+            "配色", "SV_DanzaiSailor_Color", mainFiles, mainLabels);
 
         // Accessory palettes under a dedicated submenu.
         var accessoryRoot = ModularMenuBuilder.Submenu(module.Menu.transform, AccessoryMenu).transform;
-        AddRolePalette(accessoryRoot, parameters, renderers,
-            "绑带", "SV_DanzaiSailor_Harness", 2,
+        AddRolePalette(module, accessoryRoot, renderers,
+            "绑带", "SV_DanzaiSailor_Harness",
             new[] { Materials + "_Harness Material/B Black.mat", Materials + "_Harness Material/B White.mat", Materials + "_Harness Material/B Pastel.mat" },
             new[] { "黑色", "白色", "马卡龙" }, optional: true);
-        AddRolePalette(accessoryRoot, parameters, renderers,
-            "袜子/鞋子", "SV_DanzaiSailor_Legs", 2,
+        AddRolePalette(module, accessoryRoot, renderers,
+            "袜子/鞋子", "SV_DanzaiSailor_Legs",
             new[] { Materials + "_Tights Socks Shorts Shoe Material/C Black.mat", Materials + "_Tights Socks Shorts Shoe Material/C Black 2.mat", Materials + "_Tights Socks Shorts Shoe Material/C White.mat" },
             new[] { "黑色", "黑色 2", "白色" }, optional: true);
-        AddRolePalette(accessoryRoot, parameters, renderers,
-            "眼罩", "SV_DanzaiSailor_Eyepatch", 1,
+        AddRolePalette(module, accessoryRoot, renderers,
+            "眼罩", "SV_DanzaiSailor_Eyepatch",
             new[] { Materials + "_Eey Patch Material/G White.mat", Materials + "_Eey Patch Material/G Black.mat" },
             new[] { "白色", "黑色" }, optional: true);
-        AddRolePalette(accessoryRoot, parameters, renderers,
-            "绷带", "SV_DanzaiSailor_Bandage", 1,
+        AddRolePalette(module, accessoryRoot, renderers,
+            "绷带", "SV_DanzaiSailor_Bandage",
             new[] { Materials + "_Bandage Material/H White.mat", Materials + "_Bandage Material/H Black.mat" },
             new[] { "白色", "黑色" }, optional: true);
 
@@ -87,8 +84,8 @@ internal static class SelestiaDanzaiSailorFit
         return outfit;
     }
 
-    private static void AddRolePalette(Transform parent, ModularAvatarParameters parameters,
-        SkinnedMeshRenderer[] renderers, string label, string parameter, int bitWidth,
+    private static void AddRolePalette(SelestiaVariantClothes module, Transform parent,
+        SkinnedMeshRenderer[] renderers, string label, string parameter,
         string[] materialPaths, string[] labels, bool optional = false)
     {
         var loaded = materialPaths.Select(path =>
@@ -103,9 +100,6 @@ internal static class SelestiaDanzaiSailorFit
         }
         var palettes = loaded.Select(mat => new[] { mat }).ToArray();
         var slots = ModularPaletteBuilder.SlotsFromRoles(matched, palettes, parameter);
-        parameters.parameters.Add(ModularMenuBuilder.SavedInt(parameter, bitWidth));
-        EditorUtility.SetDirty(parameters);
-        var submenu = ModularMenuBuilder.Submenu(parent, label).transform;
-        ModularPaletteBuilder.AddPalette(submenu, parameter, labels, slots, firstIsButton: false);
+        module.AddRolePalette(parent, label, parameter, labels, slots);
     }
 }

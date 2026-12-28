@@ -67,10 +67,15 @@ public static class SelestiaVariantRelease
             throw new ArgumentException("Unknown Selestia outfit: " + key);
     }
 
+    private static readonly string[] BuildAssets = SelestiaNostalgicRose.FabricPaths.Concat(SelestiaNostalgicRose.FlowerPaths)
+        .Append(SelestiaFancyHair.Controller).Append(SelestiaFancyHair.Entry).ToArray();
+
+    internal static Hash128 SceneHash(string key) => AvatarReleaseBatch.SceneHash(SelestiaOutfitVariants.ScenePath(key), BuildAssets);
+
     private static string Fingerprint(string key)
     {
         using var sha = SHA256.Create();
-        return AssetDatabase.GetAssetDependencyHash(SelestiaOutfitVariants.ScenePath(key)) + "|" +
+        return SceneHash(key) + "|" +
             Convert.ToBase64String(sha.ComputeHash(File.ReadAllBytes(Cover(key))));
     }
 
@@ -143,6 +148,7 @@ public static class SelestiaVariantRelease
         {
             Key = key,
             ScenePath = SelestiaOutfitVariants.ScenePath(key),
+            AdditionalBuildAssets = BuildAssets,
             RootName = "Selestia",
             BlueprintId = blueprintId,
             ExpectedAuthorId = AvatarReleaseBindings.RequireOwner(key, blueprintId, create),

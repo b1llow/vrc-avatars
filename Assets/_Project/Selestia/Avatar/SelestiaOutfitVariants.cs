@@ -178,6 +178,9 @@ public static class SelestiaOutfitVariants
         Prepare(SelestiaAvatars.For(key), activate: true);
     }
 
+    [MenuItem("Selestia/Wardrobe/Prepare Danzai Sailor Draft")]
+    public static void PrepareDanzaiSailorDraft() => PrepareDraft("DanzaiSailor");
+
     public static void PrepareDraft(string key)
     {
         if (!SelestiaAvatars.IsDraft(key) || EditorApplication.isPlayingOrWillChangePlaymode)
@@ -190,6 +193,8 @@ public static class SelestiaOutfitVariants
 
     private static void Prepare(SelestiaAvatar definition, bool activate)
     {
+        if (SelestiaAvatars.IsDraft(definition.Key))
+            foreach (var fit in definition.Outfits) SelestiaWardrobe.EnsureDraftFit(fit);
         ProjectPaths.EnsureFolder(definition.Folder);
         string blueprint = SelestiaAvatars.PinnedBlueprint(definition.Key);
         string working = definition.Folder + "/Staging-" + Guid.NewGuid().ToString("N") + ".unity";

@@ -199,7 +199,10 @@ internal static class ShinanoAvatarComposer
         if (definition.Has(AvatarModules.Flight) && ModularFlightModule.RequireRig(root.transform).name != ModularFlightModule.RigName)
             throw new InvalidOperationException(root.name + " must name its flight rig " + ModularFlightModule.RigName);
         ShinanoBasePlugins.ValidateParameters(root, definition.HasSps, definition.CompactParameters);
-        ShinanoHair.Validate(root, definition.Hairstyles, definition.DefaultHair, definition.Wears(ShinanoAccessory.PopHairGhosts));
+        bool template = (definition == ShinanoDanzaiAvatars.Ordinary || definition == ShinanoDanzaiAvatars.Nsfw) &&
+            root.transform.Find(ShinanoHair.Labels[(int)ShinanoHair.Style.Hush]);
+        ShinanoHair.Validate(root, template ? ShinanoDanzaiAvatars.TemplateHair : definition.Hairstyles,
+            definition.DefaultHair, definition.Wears(ShinanoAccessory.PopHairGhosts));
         if (definition.Has(AvatarModules.Skins)) ShinanoSkins.Validate(root, definition.HasSps);
         if (definition.Has(AvatarModules.FaceTracking)) ShinanoFaceTracking.Validate(root);
         foreach (var fit in definition.Outfits) fit.ValidateOutfit(Context(definition, fit, root));
@@ -278,6 +281,9 @@ internal static class ShinanoAvatarComposer
         {
             if (!definition.Wears(ShinanoAccessory.StockTail))
                 ModularRigUtility.AssertStockPartStrippedFromBundle(compiled, StockTail, TailBone, log, "stock Shinano tail");
+            if (!definition.Hairstyles.Contains(ShinanoHair.Style.Hush) &&
+                compiled.GetComponentsInChildren<Transform>(true).Any(t => t.name == ShinanoHair.Labels[(int)ShinanoHair.Style.Hush]))
+                throw new InvalidDataException("Layered Hush Cut remains in the built avatar: " + definition.Key);
         });
     }
 
@@ -387,8 +393,10 @@ internal static class ShinanoAvatarComposer
     {
         CheckFittedPrefabs(definition, root);
         bool changed = ModularFlightModule.UpgradeRig(root.transform, true);
-        changed |= ShinanoHair.SyncStyles(root, definition.Hairstyles, definition.DefaultHair,
-            definition.Wears(ShinanoAccessory.PopHairGhosts));
+        // The fixed build profile strips the Op copy only on the build clone.
+        var source = definition.Profile == ShinanoProfile.Optimized ? definition.CopyFrom : definition;
+        changed |= ShinanoHair.SyncStyles(root, source.Hairstyles, source.DefaultHair,
+            source.Wears(ShinanoAccessory.PopHairGhosts));
         changed |= ShinanoHair.UpgradePalettes(root);
         changed |= ShinanoNostalgicRose.Upgrade(Context(definition, definition.Outfits[0], root));
         foreach (var fit in definition.Outfits)

@@ -150,24 +150,29 @@ public static class ShinanoHair
     private static AnimatorController BuildController(GameObject avatar, SkinnedMeshRenderer[] stock,
         Dictionary<Style, GameObject> roots, IReadOnlyList<Style> styles, Style initial, string path)
     {
-        var controller = AnimatorController.CreateAnimatorControllerAtPath(path);
+        const string layer = "Shinano Hair Styles";
+        var controller = path == null ? new AnimatorController { name = layer } : AnimatorController.CreateAnimatorControllerAtPath(path);
         controller.AddParameter(new AnimatorControllerParameter
         {
             name = Parameter, type = AnimatorControllerParameterType.Int, defaultInt = (int)initial
         });
-        var machine = AnimatorBuildUtility.UseBaseLayer(controller, "Shinano Hair Styles");
+        var machine = path == null ? AnimatorBuildUtility.AddLayer(controller, layer) : AnimatorBuildUtility.UseBaseLayer(controller, layer);
         foreach (var style in styles)
         {
-            var clip = AnimatorBuildUtility.AddClip(controller, Labels[(int)style]);
+            string label = Labels[(int)style];
+            var clip = path == null ? new AnimationClip { name = label } : AnimatorBuildUtility.AddClip(controller, label);
             AnimatorBuildUtility.AddRendererVisibility(clip, avatar.transform, stock, style == Style.Stock);
             foreach (var entry in roots)
                 AnimatorBuildUtility.AddModuleVisibility(clip, avatar.transform, entry.Value, style == entry.Key);
-            var state = AnimatorBuildUtility.AddState(machine, Labels[(int)style], clip);
+            var state = AnimatorBuildUtility.AddState(machine, label, clip);
             if (style == initial) machine.defaultState = state;
             AnimatorBuildUtility.When(machine.AddAnyStateTransition(state), AnimatorConditionMode.Equals, (int)style, Parameter);
         }
-        EditorUtility.SetDirty(controller);
-        AssetDatabase.SaveAssetIfDirty(controller);
+        if (path != null)
+        {
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssetIfDirty(controller);
+        }
         return controller;
     }
 
@@ -363,12 +368,28 @@ public static class ShinanoHair
             throw new InvalidDataException("Unused palette clips remain in " + PaletteControllerPath);
     }
 
-    // Removes hairstyles dropped from an avatar definition (for example Layered Hush Cut), removes their palette
-    // submenus and parameter declarations, and switches the style controller to match the remaining styles.
-    internal static bool SyncStyles(GameObject avatar, IReadOnlyList<Style> styles, Style initial, bool includeGhosts)
+    // NDMF has unpacked the source prefabs. Keep only the declared bindings and let MA merge a temporary
+    // controller, preserving the published style values (in particular Fancy = 3).
+    internal static void UpgradeTemplateClone(GameObject avatar, IReadOnlyList<Style> styles, Style initial)
     {
         var hairMenu = avatar.transform.Find(Menu);
-        if (!hairMenu) return false;
+        if (!hairMenu || !avatar.transform.Find(PaletteModule) || !hairMenu.Find(Labels[(int)Style.Hush])) return;
+        var merge = hairMenu.GetComponent<ModularAvatarMergeAnimator>();
+        if (!merge) throw new InvalidDataException("Missing Shinano hair selector on the Danzai build clone.");
+        RemoveUnselected(avatar, hairMenu, styles);
+        var roots = new Dictionary<Style, GameObject>();
+        foreach (var style in styles.Where(style => style != Style.Stock))
+        {
+            string name = style == Style.Pop ? "SHINANO_HAIR" : Labels[(int)style];
+            var root = avatar.transform.Find(name);
+            if (!root) throw new InvalidDataException("Missing Shinano hair on the Danzai build clone: " + name);
+            roots.Add(style, root.gameObject);
+        }
+        merge.animator = BuildController(avatar, StockHair(avatar), roots, styles, initial, null);
+    }
+
+    private static bool RemoveUnselected(GameObject avatar, Transform hairMenu, IReadOnlyList<Style> styles)
+    {
         var paletteModule = avatar.transform.Find(PaletteModule);
         var parameters = paletteModule ? paletteModule.GetComponent<ModularAvatarParameters>() : null;
         bool changed = false;
@@ -412,7 +433,14 @@ public static class ShinanoHair
             }
         }
 
-        // Ensure remaining stock/extra hair visibility matches initial when upgrading.
+        return changed;
+    }
+
+    internal static bool SyncStyles(GameObject avatar, IReadOnlyList<Style> styles, Style initial, bool includeGhosts)
+    {
+        var hairMenu = avatar.transform.Find(Menu);
+        if (!hairMenu) return false;
+        bool changed = RemoveUnselected(avatar, hairMenu, styles);
         var stock = StockHair(avatar);
         foreach (var renderer in stock)
         {

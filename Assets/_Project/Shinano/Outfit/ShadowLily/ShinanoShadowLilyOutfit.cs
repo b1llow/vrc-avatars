@@ -106,6 +106,7 @@ internal sealed class ShinanoShadowLilyOutfit : ShinanoBoothOutfitBase
         return (outer, top, bottom, shoes, accessories);
     }
 
-    private static string[] AllPalettePaths() =>
-        PaletteFiles(Source).Concat(PaletteFiles(Source + "/Metal Color")).ToArray();
+    private string[] AllPalettePaths() =>
+        new[] { PrefabPath }.Concat(PaletteFiles(Source).Where(path => path != PrefabPath))
+            .Concat(PaletteFiles(Source + "/Metal Color")).ToArray();
 }

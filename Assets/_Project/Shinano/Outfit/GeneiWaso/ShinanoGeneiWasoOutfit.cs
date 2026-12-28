@@ -31,7 +31,7 @@ internal sealed class ShinanoGeneiWasoOutfit : ShinanoBoothOutfitBase
             t => BoothOutfitHelpers.WithinGeneiWasoGimmick(t, outfit));
         var upper = meshes.Where(m => MatchesAny(m.name, "kimono", "obi", "top", "haori", "upper")).Select(m => m.gameObject).ToArray();
         var lower = meshes.Where(m => MatchesAny(m.name, "skirt", "hakama", "bottom", "lower", "pant")).Select(m => m.gameObject).ToArray();
-        var shoes = meshes.Where(m => MatchesAny(m.name, "geta", "shoe", "sandal", "zori", "tabi")).Select(m => m.gameObject).ToArray();
+        var shoes = meshes.Where(m => MatchesAny(m.name, "geta", "sanmaiba", "shoe", "sandal", "zori", "tabi")).Select(m => m.gameObject).ToArray();
         var grouped = new HashSet<GameObject>(upper.Concat(lower).Concat(shoes));
         var others = meshes.Select(m => m.gameObject).Where(go => !grouped.Contains(go)).ToArray();
 

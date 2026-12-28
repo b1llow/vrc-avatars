@@ -29,9 +29,20 @@ internal static class BoothOutfitHelpers
             if (!material || !AssetDatabase.GetAssetPath(material).StartsWith(sourceFolder + "Metal", StringComparison.Ordinal)
                 || !material.HasProperty("_ReflectionCubeTex") || material.GetTexture("_ReflectionCubeTex")) return material;
             if (replacements.TryGetValue(material, out var copy)) return copy;
-            copy = new Material(material) { name = material.name };
-            copy.SetTexture("_ReflectionCubeTex", reflection);
-            AssetDatabase.CreateAsset(copy, folder + "/ShadowLily " + material.name + ".mat");
+            string path = folder + "/ShadowLily " + material.name + ".mat";
+            copy = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (!copy)
+            {
+                copy = new Material(material) { name = material.name };
+                copy.SetTexture("_ReflectionCubeTex", reflection);
+                AssetDatabase.CreateAsset(copy, path);
+            }
+            else if (!copy.GetTexture("_ReflectionCubeTex"))
+            {
+                copy.SetTexture("_ReflectionCubeTex", reflection);
+                EditorUtility.SetDirty(copy);
+                AssetDatabase.SaveAssetIfDirty(copy);
+            }
             replacements.Add(material, copy);
             return copy;
         }
@@ -115,6 +126,8 @@ internal static class BoothOutfitHelpers
             state.motion = copy;
             EditorUtility.SetDirty(state);
         }
+        EditorUtility.SetDirty(controller);
+        AssetDatabase.SaveAssetIfDirty(controller);
         merge.animator = controller;
         PrefabUtility.RecordPrefabInstancePropertyModifications(merge);
     }

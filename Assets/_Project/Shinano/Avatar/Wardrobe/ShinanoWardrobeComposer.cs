@@ -159,17 +159,17 @@ internal static class ShinanoWardrobeComposer
             var fit = Outfits[i];
             var existing = wardrobe.Find(fit.Key);
             GameObject wrapper;
-            if (existing && existing.childCount > 0 &&
-                existing.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length > 0)
+            if (existing)
             {
+                RequireOutfit(existing, fit);
                 wrapper = existing.gameObject;
+                PruneMinorAccessoryPhysBones(existing.GetChild(0).gameObject);
             }
             else
             {
-                if (existing) Object.DestroyImmediate(existing.gameObject);
-                wrapper = ModularMenuBuilder.Child(wardrobe, fit.Key);
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(fit.PrefabPath)
                     ?? throw new FileNotFoundException("Missing outfit prefab: " + fit.PrefabPath);
+                wrapper = ModularMenuBuilder.Child(wardrobe, fit.Key);
                 var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, wrapper.transform);
                 StripHeavyVendorModules(instance);
                 PruneMinorAccessoryPhysBones(instance);
@@ -189,6 +189,13 @@ internal static class ShinanoWardrobeComposer
         var optimizer = ModularBuildOptimization.RequireTraceAndOptimize(root);
         ModularBuildOptimization.SetOptimizePhysBone(optimizer, true);
         ModularRigUtility.RecordPrefabModification(optimizer);
+    }
+
+    private static void RequireOutfit(Transform wrapper, IShinanoOutfit fit)
+    {
+        if (!wrapper || wrapper.childCount != 1 || wrapper.GetChild(0).name != fit.RootName ||
+            !wrapper.GetChild(0).GetComponentInChildren<SkinnedMeshRenderer>(true))
+            throw new InvalidDataException("Expected one fitted " + fit.RootName + " under the wardrobe wrapper " + fit.Key);
     }
 
     private static void InstallSharedControls(GameObject root, ShinanoOutfitContext anchor, IReadOnlyList<GameObject> wrappers)
@@ -222,24 +229,10 @@ internal static class ShinanoWardrobeComposer
         if (paletteCount >= 2)
         {
             var colorMenu = ModularMenuBuilder.Submenu(controls.transform, ColorMenuLabel).transform;
-            var activeLabels = ColorLabels.Take(paletteCount).ToArray();
-            var colorItems = ModularMenuBuilder.SelectorItems(colorMenu, ColorParam, activeLabels, firstIsButton: true);
-            for (int c = 0; c < paletteCount; c++)
-            {
-                var entries = new List<(Renderer Renderer, int Slot, Material Material)>();
-                foreach (var (fit, wrapper) in Outfits.Zip(wrappers, (f, w) => (f, w)))
-                {
-                    if (wrapper.transform.childCount == 0)
-                        throw new InvalidDataException("Empty outfit wrapper in Shinano Wardrobe: " + fit.Key);
-                    var outfitTransform = wrapper.transform.GetChild(0);
-                    var slots = fit.WardrobePaletteSlots(outfitTransform, paletteCount);
-                    foreach (var slot in slots)
-                        if (c < slot.Materials.Length)
-                            entries.Add((slot.Renderer, slot.Slot, slot.Materials[c]));
-                }
-                if (entries.Count > 0)
-                    ModularPaletteBuilder.SetMaterials(colorItems[c].gameObject, entries);
-            }
+            var slots = new List<ModularPaletteBuilder.PaletteSlot>();
+            for (int i = 0; i < Outfits.Length; i++)
+                slots.AddRange(Outfits[i].WardrobePaletteSlots(wrappers[i].transform.GetChild(0), paletteCount));
+            ModularPaletteBuilder.AddPalette(colorMenu, ColorParam, ColorLabels, slots);
         }
 
         // 3) 5 shared synced Bools placed BEFORE Nostalgic Rose in hierarchy order.
@@ -251,10 +244,7 @@ internal static class ShinanoWardrobeComposer
 
         for (int i = 0; i < Outfits.Length; i++)
         {
-            var wrapper = wrappers[i];
-            if (wrapper.transform.childCount == 0)
-                throw new InvalidDataException("Empty outfit wrapper in Shinano Wardrobe: " + Outfits[i].Key);
-            var outfitTransform = wrapper.transform.GetChild(0);
+            var outfitTransform = wrappers[i].transform.GetChild(0);
             var cats = Outfits[i].WardrobeCategories(outfitTransform);
             outerTargets.AddRange(cats.Outer);
             topTargets.AddRange(cats.Top);
@@ -439,13 +429,7 @@ internal static class ShinanoWardrobeComposer
         var wardrobe = root.transform.Find(WardrobeRootName);
         if (!wardrobe || wardrobe.childCount != Outfits.Length)
             throw new InvalidDataException("Shinano Wardrobe must contain all " + Outfits.Length + " outfits.");
-        foreach (var fit in Outfits)
-        {
-            var wrapper = wardrobe.Find(fit.Key);
-            if (!wrapper || wrapper.childCount == 0 ||
-                wrapper.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length == 0)
-                throw new InvalidDataException("Missing or empty outfit wrapper in Shinano Wardrobe: " + fit.Key);
-        }
+        foreach (var fit in Outfits) RequireOutfit(wardrobe.Find(fit.Key), fit);
         if (root.transform.Find(ShinanoHair.Labels[(int)ShinanoHair.Style.Hush]))
             throw new InvalidDataException("Layered Hush Cut must be removed from Shinano Wardrobe.");
 

@@ -24,7 +24,9 @@ public static class SelestiaHushHair
     private static readonly string[] Labels = { "Indie Pink", "Baby Pink", "Beige", "Brown Yellow", "Platinum Blonde", "Pale Yellow",
         "White", "Pale Lavender", "Pastel Blue", "Black", "Black Red" };
 
-    public static void InstallOn(GameObject avatar)
+    public static void InstallOn(GameObject avatar) => Install(avatar, preview: false);
+
+    internal static void Install(GameObject avatar, bool preview)
     {
         var feature = avatar.transform.Find(Hair.Feature);
         if (!feature || !avatar.transform.Find(Fancy.Root))
@@ -44,11 +46,12 @@ public static class SelestiaHushHair
         }
         hush.gameObject.SetActive(false);
         PrefabUtility.RecordPrefabInstancePropertyModifications(hush.gameObject);
-        ProjectPaths.EnsureFolder(Folder);
         var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
         var entry = AssetDatabase.LoadAssetAtPath<VRCExpressionsMenu>(EntryPath);
         if (!controller || !entry)
         {
+            if (preview) throw new InvalidDataException("Restore the Hush controller and hair entry before checking optional styles.");
+            ProjectPaths.EnsureFolder(Folder);
             var colors = Colors.Select(name => AssetDatabase.LoadAssetAtPath<Material>(HairPalettes.LayeredHushCut.MaterialPath(name)))
                 .ToArray();
             if (colors.Any(mat => !mat || !mat.shader || mat.shader.name == "Hidden/InternalErrorShader" || !mat.mainTexture))
@@ -57,7 +60,7 @@ public static class SelestiaHushHair
             controller = MakeController(avatar, hush, colors);
             entry = MakeMenus(icons);
         }
-        SelestiaLogicMotions.Repair(controller);
+        if (!preview) SelestiaLogicMotions.Repair(controller);
         var animator = feature.GetComponent<ModularAvatarMergeAnimator>();
         animator.matchAvatarWriteDefaults = true;
         animator.animator = controller;
@@ -68,7 +71,7 @@ public static class SelestiaHushHair
             EditorUtility.SetDirty(component);
             PrefabUtility.RecordPrefabInstancePropertyModifications(component);
         }
-        AssetDatabase.SaveAssets();
+        if (!preview) AssetDatabase.SaveAssets();
     }
 
     private static Texture2D[] RenderIcons(GameObject avatar, Material[] colors) =>

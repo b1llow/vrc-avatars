@@ -635,6 +635,9 @@ class RestoreTests(unittest.TestCase):
         pkgs = [pkg for group in sources_by_package.values() for pkg in group]
         self.assertEqual(len(pkgs), 44)
         self.assertTrue(all(isinstance(pkg.size, int) and pkg.size > 0 and pkg.purchase is not None for pkg in pkgs))
+        # These BOOTH originals are gzip packages, not the worker's normalized tar streams.
+        for pkg in pkgs:
+            self.assertNotEqual(pkg.purchase["sha256"], pkg.sha256, pkg.key)
         self.assertTrue(edits)
         for asset in assets.values():
             self.assertFalse(asset.path.startswith("Assets/FacialTracking/"))

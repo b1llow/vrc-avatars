@@ -22,10 +22,21 @@ public sealed class ShinanoOpBuild : Plugin<ShinanoOpBuild>
     {
         // Strips the Skins menu before skin styling would add unused materials for it.
         InPhase(BuildPhase.Resolving).BeforePlugin("project.modular.skins").BeforePlugin("nadena.dev.modular-avatar")
-            .Run("Fix the Optimized wardrobe", context =>
+            .Run("Prepare the Danzai wardrobe", context =>
             {
-                var marker = context.AvatarRootTransform.Find(Marker);
-                if (!marker) return;
+                var root = context.AvatarRootTransform;
+                var marker = root.Find(Marker);
+                if (!marker)
+                {
+                    // Do not rewrite the bound scenes or create a controller in the licensed input tree.
+                    if (root.Find(ShinanoDanzaiOutfit.Instance.RootName) &&
+                        root.Find(ShinanoHair.Labels[(int)ShinanoHair.Style.Hush]))
+                    {
+                        var definition = ShinanoDanzaiAvatars.Ordinary;
+                        ShinanoHair.UpgradeTemplateClone(context.AvatarRootObject, definition.Hairstyles, definition.DefaultHair);
+                    }
+                    return;
+                }
                 var profile = context.GetState<Profile>();
                 profile.enabled = true;
                 Object.DestroyImmediate(marker.gameObject);

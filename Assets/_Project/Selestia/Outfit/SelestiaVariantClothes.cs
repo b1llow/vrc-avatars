@@ -92,6 +92,15 @@ public sealed class SelestiaVariantClothes
         // Zero selects the SDK default width used by the published SV_* and NC_Color selectors.
         wardrobe.AddColors(parameter, palettes, resetColor, icon, colorIcon, bitWidth: 0);
 
+    internal void AddRolePalette(Transform parent, string label, string parameter, string[] labels,
+        IReadOnlyList<ModularPaletteBuilder.PaletteSlot> slots)
+    {
+        wardrobe.Declare(parameter, ParameterSyncType.Int, 0, bitWidth: ModularMenuBuilder.RequiredIntBits(labels.Length));
+        wardrobe.AddResetValue(parameter, 0);
+        var submenu = ModularMenuBuilder.Submenu(parent, label).transform;
+        ModularPaletteBuilder.AddPalette(submenu, parameter, labels, slots, firstIsButton: false);
+    }
+
     internal void AddShape(string label, SkinnedMeshRenderer renderer, string shape, float off, float on) =>
         wardrobe.AddShape(label, renderer, shape, off, on);
 

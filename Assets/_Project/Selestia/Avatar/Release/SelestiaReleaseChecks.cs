@@ -40,14 +40,24 @@ internal static class SelestiaReleaseChecks
             var descriptor = clone.GetComponent<VRCAvatarDescriptor>();
             var source = avatar.GetComponent<VRCAvatarDescriptor>();
             Require(source.expressionParameters && source.expressionsMenu, $"Missing source expressions on {key}");
-            var missing = ReadMenus(descriptor.expressionsMenu)
+            var controls = ReadMenus(descriptor.expressionsMenu);
+            var missing = controls
                 .SelectMany(control => (control.subParameters ?? Array.Empty<Control.Parameter>()).Append(control.parameter))
                 .Where(p => !string.IsNullOrEmpty(p?.name) && descriptor.expressionParameters.FindParameter(p.name) == null)
                 .Select(p => p.name).Distinct().ToArray();
             Require(missing.Length == 0, "Undefined compiled menu parameters: " + string.Join(", ", missing));
             var definition = SelestiaAvatars.For(key);
             var garments = definition.Outfits.Select(fit => fit.Key).ToHashSet();
-            foreach (string garment in garments) ValidateModule(source, descriptor, garment, garments.Count > 1);
+            if (definition.Wears(SelestiaAccessory.NostalgicRose))
+            {
+                if (avatar.transform.Find(SelestiaNostalgicRose.MeshRoot))
+                    SelestiaNostalgicRose.Validate(avatar, definition.IncludesStock);
+                Require(controls.Count(c => c.parameter?.name == SelestiaNostalgicRose.FabricParameter) ==
+                        SelestiaNostalgicRose.FabricLabels.Length + 1 &&
+                    controls.Count(c => c.parameter?.name == SelestiaNostalgicRose.FlowerParameter) ==
+                        SelestiaNostalgicRose.FlowerLabels.Length, "Incomplete compiled Nostalgic Rose palettes on " + key);
+            }
+            foreach (string garment in garments) ValidateModule(source, descriptor, controls, garment, garments.Count > 1);
             var mipWarnings = context.ErrorReport.Errors.Select(issue => issue.TheError).OfType<SimpleError>()
                 .Where(issue => issue.TitleKey == "Errors:MipStreamingMissingOnAsset" ||
                                 issue.TitleKey == "Errors:MipStreamingMissingOnTempAsset").ToArray();
@@ -104,7 +114,6 @@ internal static class SelestiaReleaseChecks
                     if (!garments.Contains(pair.Key)) Require(!path.StartsWith(pair.Value, StringComparison.OrdinalIgnoreCase), "Foreign outfit asset in merged FX or renderer: " + path);
             report.AppendLine($"PASS separate wardrobe assets, meshes and weighted bones ({skins.Length} skinned renderers)");
 
-            var controls = ReadMenus(descriptor.expressionsMenu);
             Require(controls.Any(c => c.name == "衣服") && controls.Any(c => c.name == "头发") && controls.Any(c => c.name == "动态表情"), "Missing clothing, hair or expression menu");
             bool hasFancy = definition.Hairstyles.Contains(SelestiaHairstyle.Fancy);
             bool hasHush = definition.Hairstyles.Contains(SelestiaHairstyle.Hush);
@@ -188,7 +197,8 @@ internal static class SelestiaReleaseChecks
                 { "LilithVice", new[] { "E#1_Succubus_Top", "E#1_Succubus_Bottoms" } },
                 { "Chromium", new[] { "Chromium_Top", "Chromium_Skirt" } },
                 { "GeneiWaso", new[] { "Top Outer", "Lower" } },
-                { "VelvetCurse", new[] { "Dress" } }
+                { "VelvetCurse", new[] { "Dress" } },
+                { "DanzaiSailor", new[] { "A_Sailor Tops", "A_Sailor Skirt" } }
             };
             var cover = SelestiaFaceTrackingPreview.CaptureOutfitCover(clone);
             Require(cover != null && cover.Length > 1024 && cover[16] == 0 && cover[17] == 0 && cover[18] == 3 && cover[19] == 32 &&
@@ -252,7 +262,10 @@ internal static class SelestiaReleaseChecks
                         c.parameter.name is "SELESTIA_costume" or "Stocking" or "Glove" or "Top" or "Shoes")).ToArray();
                 Require(toggles.Length > 0, "No outfit part toggles found");
                 var moduleMenu = avatar.transform.Find(garment + "/衣服");
-                var partRules = moduleMenu ? moduleMenu.GetComponentsInChildren<ModularAvatarObjectToggle>(true)
+                // Only the garment's own switches follow the worn bit. Rose rules can share the same
+                // parameter, target a different module, and have the opposite polarity.
+                var partRules = moduleMenu && clothing ? moduleMenu.GetComponentsInChildren<ModularAvatarObjectToggle>(true)
+                    .Where(rule => rule.Objects.Any(o => o.Object.Get(rule).transform.IsChildOf(moduleMenu.parent)))
                     .ToDictionary(rule => rule.GetComponent<ModularAvatarMenuItem>().Control.parameter.name) : null;
                 void CheckTargets(string parameter, bool worn)
                 {
@@ -337,9 +350,12 @@ internal static class SelestiaReleaseChecks
                     report.AppendLine("PASS clothing palettes in FX: " + palette.Length);
                 }
             }
+            if (definition.Wears(SelestiaAccessory.NostalgicRose))
+                CheckRoseCoverage(roots, key, graph, SetInput, parameters, controls);
             var fancy = roots.Find(SelestiaFancyHair.Root);
             var native = SelestiaHairSetup.GetHairRenderers(clone);
             var hush = roots.Find(SelestiaHushHair.Root);
+            Require((hush != null) == hasHush && (fancy != null) == hasFancy, "Unexpected compiled hairstyles on " + key);
             Require((fancy && fancy.gameObject.activeSelf) == (definition.DefaultHair == SelestiaHairstyle.Fancy) &&
                 (hush && hush.gameObject.activeSelf) == (definition.DefaultHair == SelestiaHairstyle.Hush) &&
                 native.Any(r => r.enabled) == (definition.DefaultHair == SelestiaHairstyle.Stock), "Unexpected initial hairstyle");
@@ -416,7 +432,58 @@ internal static class SelestiaReleaseChecks
         }
     }
 
-    private static void ValidateModule(VRCAvatarDescriptor source, VRCAvatarDescriptor built, string key, bool grouped)
+    private static void CheckRoseCoverage(Transform root, string key, PlayableGraph graph, Action<string, float> setInput,
+        VRCExpressionParameters parameters, IReadOnlyList<Control> controls)
+    {
+        var rig = root.Find(SelestiaNostalgicRose.MeshRoot);
+        Require(rig, "Missing compiled Nostalgic Rose rig on " + key);
+        var parts = rig.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+        var upper = parts.Single(part => part.name == "bra");
+        var lower = parts.Single(part => part.name == "shorts");
+        void Check(bool top, bool bottom)
+        {
+            Tick(graph);
+            Require(upper.gameObject.activeInHierarchy == top && lower.gameObject.activeInHierarchy == bottom,
+                $"Incorrect Nostalgic Rose coverage on {key}: expected upper={top}, lower={bottom}");
+        }
+
+        Check(false, false);
+        if (key == "Original")
+        {
+            setInput("SELESTIA_costume", 1);
+            Check(true, true);
+            setInput(SelestiaNostalgicRose.FabricParameter, SelestiaNostalgicRose.StockIndex);
+            Check(false, false);
+            setInput(SelestiaNostalgicRose.FabricParameter, 0);
+            setInput("SELESTIA_costume", 0);
+            setInput("Top", 0);
+            Check(true, false);
+            setInput("Top", 1);
+            Check(false, false);
+        }
+        else if (key is "NocturneClassmate" or "GeneiWaso" or "DropDead")
+        {
+            string KimonoPart(string label) => controls.Single(c => c.name == label &&
+                c.parameter?.name?.StartsWith("SV_GeneiWaso_Part", StringComparison.Ordinal) == true).parameter.name;
+            var (first, second) = key switch
+            {
+                "NocturneClassmate" => ("NC_P_Top", "NC_P_Bra"),
+                "DropDead" => ("IsBustier", "IsInner"),
+                _ => (KimonoPart("Top Inner"), KimonoPart("Top Outer"))
+            };
+            setInput(first, 0);
+            setInput(second, 1);
+            Check(false, false);
+            setInput(second, 0);
+            Check(true, false);
+            setInput(first, parameters.FindParameter(first).defaultValue);
+            setInput(second, parameters.FindParameter(second).defaultValue);
+            Check(false, false);
+        }
+    }
+
+    private static void ValidateModule(VRCAvatarDescriptor source, VRCAvatarDescriptor built, IReadOnlyList<Control> controls,
+        string key, bool grouped)
     {
         var baseFx = source.baseAnimationLayers.Single(slot => slot.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
         if (!SelestiaVariantFaceLayers.IsBaseController(baseFx)) return; // Historical standalone scenes can still be inspected.
@@ -436,7 +503,6 @@ internal static class SelestiaReleaseChecks
         }
         else Require(menu.GetComponent<ModularAvatarMenuInstaller>(), "Missing clothing menu installer: " + key);
         var configs = menu.GetComponent<ModularAvatarParameters>().parameters;
-        var controls = ReadMenus(built.expressionsMenu);
         foreach (var config in configs)
         {
             Require(source.expressionParameters.FindParameter(config.nameOrPrefix) == null, "Duplicated descriptor clothing parameter: " + config.nameOrPrefix);
@@ -491,8 +557,13 @@ internal static class SelestiaReleaseChecks
         foreach (var part in menu.GetComponentsInChildren<ModularAvatarObjectToggle>(true))
             Require(part.Objects.Count > 0 && part.Objects.All(o => o.Object.Get(part)), "Broken reactive part reference: " + part.name);
         var options = menu.GetComponentsInChildren<ModularAvatarMaterialSetter>(true);
-        Require(options.Length == (key == "SuccubusSister" ? 0 : controls.Count(c => c.parameter?.name == (key == "NocturneClassmate" ? "NC_Color" : "SV_" + key + "_Color"))),
-            "Palette menu and Material Setter counts differ: " + key);
+        foreach (var palette in configs.Where(p => p.syncType == ParameterSyncType.Int))
+        {
+            string parameter = palette.nameOrPrefix;
+            int count = options.Count(option => option.GetComponent<ModularAvatarMenuItem>()?.Control.parameter?.name == parameter);
+            Require(count == controls.Count(c => c.parameter?.name == parameter),
+                "Palette menu and Material Setter counts differ: " + parameter);
+        }
         foreach (var option in options)
             Require(option.Objects.Count > 0 && option.Objects.All(s => s.Material && s.Object.Get(option)?.GetComponent<Renderer>() is Renderer r &&
                 s.MaterialIndex >= 0 && s.MaterialIndex < r.sharedMaterials.Length), "Broken palette material or slot: " + option.name);

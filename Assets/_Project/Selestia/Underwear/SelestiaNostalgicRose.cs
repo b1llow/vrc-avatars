@@ -28,15 +28,8 @@ internal static class SelestiaNostalgicRose
     private static readonly string[] Upper = { "bra", "choker" };
     private static readonly string[] Lower = { "shorts", "gater", "garter leg L", "garter leg R" };
     private static readonly string[] BodyShapes = { "Breast_big", "Breast_small", "Waist_corset" };
-    private static readonly string[] UpperKeywords =
-    {
-        "上衣", "连衣裙", "连体衣", "内搭", "胸罩", "Top", "Bra", "Dress", "Bodysuit", "Kimono", "Shirt", "Bustier"
-    };
-    private static readonly string[] LowerKeywords =
-    {
-        "下装", "裙子", "裙摆", "连衣裙", "连体衣", "内裤", "Skirt", "Bottom", "Lower", "Pants", "Shorts", "Panty", "Under Wear", "Underwear", "Dress", "Bodysuit", "Kimono", "SELESTIA_costume"
-    };
-    private static readonly string[] AccessoryExclusions = { "饰带", "Chain", "Strap", "Belt" };
+    private const string VendorCoverage = "Rose coverage";
+    private static readonly string[] DropDeadSwitches = { "IsBustier", "IsInner", "IsDropDead" };
 
     internal static readonly string[] FabricPaths = new[] { 7 }.Concat(Enumerable.Range(0, 15).Where(i => i != 7))
         .Select(i => Folder + "flower lace/lingerie set selestia_" + i + ".prefab")
@@ -95,7 +88,7 @@ internal static class SelestiaNostalgicRose
         var clothingMenu = avatar.transform.Find(primaryOutfitKey + "/衣服");
         if (!clothingMenu)
             throw new InvalidOperationException("Missing clothing menu at " + primaryOutfitKey + "/衣服 for Nostalgic Rose.");
-        AttachFallbackToggles(clothingMenu, rig);
+        CheckCoverage(clothingMenu, rig, install: true);
         InstallMenu(avatar, rig, clothingMenu, hasStockUnderwear);
         Validate(avatar, hasStockUnderwear);
     }
@@ -136,58 +129,93 @@ internal static class SelestiaNostalgicRose
         ModularMenuBuilder.ProxySubmenu(menu, EffectsMenu, particleModule.gameObject);
     }
 
-    private static (bool Upper, bool Lower) FallbackRole(string childName, ModularAvatarMenuItem item)
+    // Match the fitted part labels, not substrings such as Skirt Chain, Dress Acc or Sailor Ribbon.
+    private static (bool Upper, bool Lower) FallbackRole(ModularAvatarMenuItem item)
     {
-        if (MatchesAny(childName, AccessoryExclusions) || MatchesAny(item.Control.name, AccessoryExclusions))
-            return (false, false);
-        bool upper = MatchesAny(childName, UpperKeywords) || MatchesAny(item.Control.name, UpperKeywords);
-        bool lower = MatchesAny(childName, LowerKeywords) || MatchesAny(item.Control.name, LowerKeywords);
-        string param = item.Control.parameter?.name;
-        if (string.Equals(param, "Top", StringComparison.OrdinalIgnoreCase)) upper = true;
-        if (string.Equals(param, "SELESTIA_costume", StringComparison.OrdinalIgnoreCase)) lower = true;
-        return (upper, lower);
-    }
-
-    private static List<(GameObject Target, bool Active)> FallbackTargets(Transform rig, bool upper, bool lower)
-    {
-        var targets = new List<(GameObject Target, bool Active)>();
-        if (upper) targets.AddRange(Fallbacks(rig, true).Select(part => (part, true)));
-        if (lower) targets.AddRange(Fallbacks(rig, false).Select(part => (part, true)));
-        return targets;
-    }
-
-    private static void AttachFallbackToggles(Transform clothingMenu, Transform rig)
-    {
-        var fallbackSet = new HashSet<GameObject>(AllFallbacks(rig));
-        foreach (Transform child in clothingMenu)
+        return item.Control.parameter.name switch
         {
-            if (child.name == Menu) continue;
-            var item = child.GetComponent<ModularAvatarMenuItem>();
-            if (!item || item.Control.type != Control.ControlType.Toggle) continue;
-            var (upper, lower) = FallbackRole(child.name, item);
-            var targets = FallbackTargets(rig, upper, lower);
-            var existing = item.GetComponents<ModularAvatarObjectToggle>()
-                .Where(rule => rule.Inverted && rule.Objects.Any(o => fallbackSet.Contains(o.Object.Get(rule))))
-                .ToArray();
-            bool kept = false;
-            foreach (var rule in existing)
+            "Top" or "IsInner" or "IsBustier" => (true, false),
+            "SELESTIA_costume" or "IsDropDead" or "SS_P_Bikini" => (true, true),
+            _ => item.Control.name switch
             {
-                if (!kept && targets.Count > 0 && ModularWardrobeBuilder.RuleMatches(rule, true, targets))
-                {
-                    kept = true;
-                    continue;
-                }
-                UnityEngine.Object.DestroyImmediate(rule);
+                "连衣裙" or "连体衣" => (true, true),
+                "上衣" or "胸罩" or "Tops" or "Top Inner" or "Top Outer" or "A_Sailor Tops" => (true, false),
+                "下装" or "裙子" or "裙摆" or "内裤" or "Skirt" or "Short Pants" or "Lower" or
+                    "A_Sailor Skirt" or "C_Under Wear" => (false, true),
+                _ => (false, false)
             }
-            if (targets.Count > 0 && !kept)
-                ModularWardrobeBuilder.ObjectRule(item.gameObject, true, targets);
-        }
+        };
     }
 
-    private static bool MatchesAny(string value, string[] keywords)
+    private static IEnumerable<ModularAvatarMenuItem> CoverageItems(Transform clothingMenu, bool install)
     {
-        if (string.IsNullOrEmpty(value)) return false;
-        return keywords.Any(k => value.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0);
+        // DROP DEAD retains the vendor's menu asset. These non-installed items listen to its existing
+        // parameters in the same outfit scope without duplicating the visible switches.
+        if (clothingMenu.parent.name == "DropDead")
+        {
+            var vendor = clothingMenu.parent.GetComponent<ModularAvatarParameters>();
+            if (!vendor || DropDeadSwitches.Any(name => !vendor.parameters.Any(p => p.nameOrPrefix == name)))
+                throw new InvalidDataException("Missing DROP DEAD garment parameters.");
+            var group = clothingMenu.parent.Find(VendorCoverage);
+            if (!group && install)
+            {
+                group = ModularMenuBuilder.Child(clothingMenu.parent, VendorCoverage).transform;
+                group.SetSiblingIndex(clothingMenu.GetSiblingIndex());
+                foreach (string name in DropDeadSwitches)
+                    ModularMenuBuilder.Item(group, ModularMenuBuilder.Choice(name, name, 1));
+            }
+            if (!group || group.childCount != DropDeadSwitches.Length || group.GetSiblingIndex() >= clothingMenu.GetSiblingIndex())
+                throw new InvalidDataException("Missing DROP DEAD coverage switches before the clothing menu.");
+            for (int i = 0; i < DropDeadSwitches.Length; i++)
+            {
+                var item = group.GetChild(i).GetComponent<ModularAvatarMenuItem>();
+                if (!item || item.Control.type != Control.ControlType.Toggle || item.Control.parameter?.name != DropDeadSwitches[i] ||
+                    item.Control.value != 1 || item.automaticValue)
+                    throw new InvalidDataException("Invalid DROP DEAD coverage switch: " + DropDeadSwitches[i]);
+                yield return item;
+            }
+        }
+        foreach (Transform child in clothingMenu)
+            if (child.TryGetComponent(out ModularAvatarMenuItem item) && item.Control.type == Control.ControlType.Toggle)
+                yield return item;
+    }
+
+    private static void CheckCoverage(Transform clothingMenu, Transform rig, bool install)
+    {
+        var upper = Fallbacks(rig, true).ToArray();
+        var lower = Fallbacks(rig, false).ToArray();
+        var fallbackSet = upper.Concat(lower).ToHashSet();
+        bool hasUpper = false, hasLower = false;
+        foreach (var item in CoverageItems(clothingMenu, install))
+        {
+            var role = FallbackRole(item);
+            var existing = item.GetComponents<ModularAvatarObjectToggle>()
+                .Where(rule => rule.Objects.Any(o => fallbackSet.Contains(o.Object.Get(rule)))).ToArray();
+            if (!role.Upper && !role.Lower && existing.Length == 0) continue;
+            var expected = new List<(bool Inverted, (GameObject Target, bool Active)[] Targets)>(2);
+            if (role.Upper) AddCoverage(upper, ref hasUpper);
+            if (role.Lower) AddCoverage(lower, ref hasLower);
+
+            void AddCoverage(GameObject[] parts, ref bool covered)
+            {
+                // MA's last applicable rule wins. The first missing piece enables the fallback; any
+                // other *worn* covering layer suppresses it. A whole-outfit removal overrides both.
+                string parameter = item.Control.parameter.name;
+                bool whole = parameter is "SELESTIA_costume" or "IsDropDead";
+                bool show = whole || !covered;
+                bool inverted = parameter != "SELESTIA_costume" && show;
+                expected.Add((inverted, parts.Select(part => (part, show)).ToArray()));
+                if (!whole) covered = true;
+            }
+
+            if (existing.Length == expected.Count && !existing.Where((rule, i) =>
+                !ModularWardrobeBuilder.RuleMatches(rule, expected[i].Inverted, expected[i].Targets)).Any())
+                continue;
+            if (!install || existing.Any(rule => rule.Objects.Any(o => !fallbackSet.Contains(o.Object.Get(rule)))))
+                throw new InvalidDataException("Invalid Nostalgic Rose fallback on " + item.name + ".");
+            foreach (var rule in existing) UnityEngine.Object.DestroyImmediate(rule);
+            foreach (var rule in expected) ModularWardrobeBuilder.ObjectRule(item.gameObject, rule.Inverted, rule.Targets);
+        }
     }
 
     private static IEnumerable<GameObject> StockUnderwear(GameObject avatar)
@@ -290,23 +318,7 @@ internal static class SelestiaNostalgicRose
         if (menu.GetSiblingIndex() != menu.parent.childCount - 1)
             throw new InvalidDataException("The Nostalgic Rose menu must be the last entry in " + menu.parent.name + ".");
 
-        // Verify no toggle under the clothing menu triggers mismatched Nostalgic Rose fallbacks.
-        var fallbackSet = new HashSet<GameObject>(AllFallbacks(rig));
-        foreach (Transform child in menu.parent)
-        {
-            if (child == menu) continue;
-            var item = child.GetComponent<ModularAvatarMenuItem>();
-            if (!item || item.Control.type != Control.ControlType.Toggle) continue;
-            var fallbackRules = item.GetComponents<ModularAvatarObjectToggle>()
-                .Where(rule => rule.Inverted && rule.Objects.Any(o => fallbackSet.Contains(o.Object.Get(rule))))
-                .ToArray();
-            if (fallbackRules.Length == 0) continue;
-            var (upper, lower) = FallbackRole(child.name, item);
-            var expectedTargets = FallbackTargets(rig, upper, lower);
-            if (expectedTargets.Count == 0 || fallbackRules.Length != 1 ||
-                !ModularWardrobeBuilder.RuleMatches(fallbackRules[0], true, expectedTargets))
-                throw new InvalidDataException("Mismatched Nostalgic Rose fallback toggle on " + child.name + ".");
-        }
+        CheckCoverage(menu.parent, rig, install: false);
 
         // MA applies the rule that comes last in hierarchy order. Outfit switches that show these undergarments
         // must come before the stock/off entry, so that it can suppress the unselected set.
