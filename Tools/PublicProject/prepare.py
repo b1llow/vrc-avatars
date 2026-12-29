@@ -11,6 +11,7 @@ import zipfile
 from Tools.AvatarRelease import bindings
 from Tools.PublicProject import companion, verify
 from Tools.UnityPackages import restore as imports
+from Tools.UnityPackages.sources import MirrorError
 from Tools.VpmPackages.restore import editor_open
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,7 +26,8 @@ def vpm(project, check):
     if check:
         command.append("--check")
     # vrc-get uses the operator's configured public and private VPM listings.
-    hidden = {"MEGA_FOLDER_LINK", "AVATAR_RELEASE_BINDINGS", "AVATAR_COMPANION_URI", "AVATAR_OVERLAY_URI",
+    hidden = {"MEGA_FOLDER_LINK", "BOOTH_WORKER_URL", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET",
+              "AVATAR_RELEASE_BINDINGS", "AVATAR_COMPANION_URI", "AVATAR_OVERLAY_URI",
               "UNITY_CACHE_KEY", "UNITY_EMAIL", "UNITY_PASSWORD", "UNITY_SERIAL", "UNITY_LICENSING_CONFIG",
               "TRITURBO_VPM_URL", "TRITURBO_VPM_HEADER",
               "UAM_PROJECT", "UAM_KEY_ID", "UAM_KEY_SECRET", "UAM_AGE_IDENTITY"}
@@ -90,9 +92,12 @@ def main(argv=None):
                 from_env=args.bindings_from_env, check=args.check, purchase_dir=args.purchases_dir)
     except (OSError, ValueError, TypeError, KeyError, tarfile.TarError, zipfile.BadZipFile,
             subprocess.SubprocessError) as exc:
-        confidential = any(os.environ.get(key) for key in ("AVATAR_OVERLAY_URI", "AVATAR_COMPANION_URI",
-                                                           "AVATAR_RELEASE_BINDINGS", "GITHUB_ACTIONS", "UCB_BUILD_NUMBER"))
-        safe = isinstance(exc, PackageError) or isinstance(exc, ValueError) and not confidential
+        confidential = any(os.environ.get(key) for key in ("MEGA_FOLDER_LINK", "AVATAR_OVERLAY_URI",
+                                                           "AVATAR_COMPANION_URI", "AVATAR_RELEASE_BINDINGS",
+                                                           "BOOTH_WORKER_URL", "CF_ACCESS_CLIENT_ID",
+                                                           "CF_ACCESS_CLIENT_SECRET", "GITHUB_ACTIONS",
+                                                           "UCB_BUILD_NUMBER"))
+        safe = isinstance(exc, (PackageError, MirrorError)) or isinstance(exc, ValueError) and not confidential
         reason = str(exc) if safe else type(exc).__name__
         print(f"Prepare failed: {reason}", file=sys.stderr)
         return 1

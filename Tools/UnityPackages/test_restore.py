@@ -1,5 +1,6 @@
 """These fixtures contain no licensed assets, network access or Unity installation."""
 
+import errno
 import hashlib
 import io
 import json
@@ -10,6 +11,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 from urllib.parse import quote
 import zipfile
 
@@ -36,6 +38,22 @@ def tar_bytes(entries, mode="w:gz"):
     return buf.getvalue()
 
 
+class FakeHTTPResponse:
+    def __init__(self, body: bytes, headers: dict[str, str] | None = None, *, status: int = 200):
+        self._stream = io.BytesIO(body)
+        self.headers = headers or {}
+        self.status = status
+
+    def read(self, size=-1):
+        return self._stream.read(size)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 class RestoreTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -49,14 +67,14 @@ class RestoreTests(unittest.TestCase):
                         (f"{KEY}/pathname", ASSET.encode()), ("d" * 32 + "/asset", b"unused")]
         self.fixture()
 
-    def fixture(self, *, with_zstd=False):
-        package = tar_bytes(self.outputs)
+    def fixture(self, *, with_zstd=False, raw_package=False):
+        package = tar_bytes(self.outputs, "w" if raw_package else "w:gz")
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
             z.writestr("other.unitypackage", b"unexpected")
             z.writestr("Folder/selected.unitypackage", package)
         chain = ["商品 A/raw.zip", "Folder/selected.unitypackage"]
-        suffix = ".tar.zst" if with_zstd else ".tar.gz"
+        suffix = ".tzst" if with_zstd else ".tar.gz"
         data = tar_bytes([(chain[0], buf.getvalue())], "w:zst" if with_zstd else "w:gz")
         self.path = self.mirror / ("包 + #" + suffix)
         self.path.write_bytes(data)
@@ -89,12 +107,27 @@ class RestoreTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.version_info >= (3, 14), "Python 3.14 zstd")
     def test_real_booth_container(self):
-        self.fixture(with_zstd=True)
+        self.fixture(with_zstd=True, raw_package=True)
         restore(self.root)
         restore(self.root, check=True)
 
+    def test_tzst_archive_and_raw_tar_package_via_decompress(self):
+        raw_pkg = tar_bytes(self.outputs, "w")
+        outer_tar = tar_bytes([("12345 - Model/Model.unitypackage", raw_pkg)], "w")
+        tzst_file = self.mirror / "12345 - Model.tzst"
+        tzst_file.write_bytes(b"fake-tzst-bytes")
+        self.source = dict(uri="booth:///" + quote(tzst_file.name),
+                           size=tzst_file.stat().st_size, sha256=digest(b"fake-tzst-bytes"))
+        self.pkg = dict(key="outfit", members=["12345 - Model/Model.unitypackage"],
+                        sha256=digest(raw_pkg), size=len(raw_pkg))
+        self.write_source()
+        with patch.object(archives, "decompress", side_effect=lambda _: io.BytesIO(outer_tar)):
+            restore(self.root, booth=self.mirror)
+            restore(self.root, check=True)
+        self.assertEqual((self.root / ASSET).read_bytes(), b"updated\n")
+
     def test_mirror_with_reserved_uri_characters(self):
-        self.source["uri"] = "mega://booth/" + quote(self.path.name)
+        self.source["uri"] = "booth:///" + quote(self.path.name)
         self.write_source()
         restore(self.root, booth=self.mirror)
         restore(self.root, check=True)
@@ -113,16 +146,46 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Sidecar"):
             pin(self.path, self.source["uri"], spec)
 
+    def test_pin_validates_tzst_v3_sidecar_and_raw_package(self):
+        raw_pkg = tar_bytes(self.outputs, "w")
+        outer_tar = tar_bytes([("12345 - Model/Model.unitypackage", raw_pkg)], "w")
+        tzst_file = self.mirror / "12345 - Model.tzst"
+        payload = b"tzst-fixture"
+        tzst_file.write_bytes(payload)
+        sidecar = tzst_file.with_name(tzst_file.name + ".json")
+        sidecar.write_text(json.dumps({
+            "format": "booth-pipeline-sidecar-v3",
+            "archive": {"name": tzst_file.name, "sha256": digest(payload)},
+            "files": [],
+        }), encoding="utf-8")
+        uri = "booth:///" + quote(tzst_file.name)
+        with patch.object(archives, "decompress", side_effect=lambda _: io.BytesIO(outer_tar)):
+            result = pin(tzst_file, uri, [["outfit", "12345 - Model/Model.unitypackage"]])
+        self.assertEqual(result["packages"][0]["sha256"], digest(raw_pkg))
+        self.assertEqual(result["packages"][0]["size"], len(raw_pkg))
+
+        sidecar.write_text(json.dumps({
+            "format": "booth-pipeline-sidecar-v3",
+            "archive": {"name": tzst_file.name, "sha256": "0" * 64},
+            "files": [],
+        }), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Sidecar"):
+            pin(tzst_file, uri, [["outfit", "12345 - Model/Model.unitypackage"]])
+
     def test_direct_unitypackage_source(self):
-        data = tar_bytes(self.outputs)
-        direct = self.mirror / "包.unitypackage"
-        direct.write_bytes(data)
-        spec = pin(direct, direct.as_uri(), [["outfit"]])
-        self.pkg, = spec.pop("packages")
-        self.source = spec
-        self.write_source()
-        restore(self.root)
-        restore(self.root, check=True)
+        for mode in ("w:gz", "w"):
+            with self.subTest(mode=mode):
+                data = tar_bytes(self.outputs, mode)
+                direct = self.mirror / ("包.unitypackage" if mode == "w:gz" else "包-raw.unitypackage")
+                direct.write_bytes(data)
+                spec = pin(direct, direct.as_uri(), [["outfit"]])
+                self.pkg, = spec.pop("packages")
+                self.source = spec
+                self.write_source()
+                restore(self.root)
+                restore(self.root, check=True)
+                (self.root / ASSET).unlink()
+                (self.root / (ASSET + ".meta")).unlink()
 
     def test_changed_download_and_bad_inner_pin_install_nothing(self):
         self.pkg["sha256"] = "0" * 64
@@ -166,8 +229,10 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual((self.root / ASSET).read_bytes(), b"private edit")
 
     def test_rejects_malicious_names_and_duplicates(self):
-        for uri in ("mega://booth/%2e%2e/x", "mega://booth/x%5Cy", "mega://another/file",
-                    "http://example.org/a", "file://other/share", "https://" + "user:pass@example.org"):
+        for uri in ("mega://booth/file.tar.zst", "booth://host/file.tzst",
+                    "booth:///%2e%2e/x", "booth:///x%5Cy", "booth:///x?a=1",
+                    "booth:///x#frag", "http://example.org/a", "file://other/share",
+                    "https://" + "user:pass@example.org"):
             with self.subTest(uri=uri), self.assertRaises(ValueError):
                 sources.Source(uri, "a" * 64, 1)
         for name in ("../../private", "/absolute", "C:/path", "bad/./child", "name:stream"):
@@ -193,147 +258,258 @@ class RestoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-HTTPS"):
             sources.HttpsOnly().redirect_request(None, None, 302, "", {}, "http://example.org/a")
 
-    def test_mirror_errors_keep_only_the_operation_code_and_category(self):
-        link = "https://mega.nz/folder/" + "abc#hidden"
-        native = subprocess.CompletedProcess([], 7, stdout=b"not found: sensitive file " + link.encode())
-        with patch("os.environ", {**sources.os.environ, "MEGA_FOLDER_LINK": link}), \
-                patch.object(sources.subprocess, "run", return_value=native) as call, \
-                self.assertRaises(sources.MirrorError) as failure:
-            sources.mega("get", "sensitive file")
-        self.assertEqual("MEGA get failed (7), missing remote entry", str(failure.exception))
-        self.assertNotIn("MEGA_FOLDER_LINK", call.call_args.kwargs["env"])
-        with self.assertRaises(ValueError):
-            sources.mega("get " + link)
+    def test_worker_config_validation_and_access_headers(self):
+        with patch("os.environ", {"BOOTH_WORKER_URL": "https://worker.example.invalid/"}):
+            base, headers = sources.worker_config()
+            self.assertEqual(base, "https://worker.example.invalid")
+            self.assertEqual(headers["User-Agent"], sources.WORKER_USER_AGENT)
+            self.assertEqual(headers["Accept-Encoding"], "identity")
+            self.assertNotIn("CF-Access-Client-Id", headers)
+        with patch("os.environ", {
+            "BOOTH_WORKER_URL": "https://worker.example.invalid",
+            "CF_ACCESS_CLIENT_ID": "id-val",
+            "CF_ACCESS_CLIENT_SECRET": "sec-val",
+        }):
+            _, headers = sources.worker_config()
+            self.assertEqual(headers["CF-Access-Client-Id"], "id-val")
+            self.assertEqual(headers["CF-Access-Client-Secret"], "sec-val")
+        for bad_env in (
+            {},
+            {"BOOTH_WORKER_URL": "http://worker.example.invalid"},
+            {"BOOTH_WORKER_URL": "https://" + "user:pass@worker.example.invalid"},
+            {"BOOTH_WORKER_URL": "https://worker.example.invalid?x=1"},
+            {"BOOTH_WORKER_URL": "https://worker.example.invalid", "CF_ACCESS_CLIENT_ID": "only-id"},
+            {"BOOTH_WORKER_URL": "https://worker.example.invalid", "CF_ACCESS_CLIENT_SECRET": "only-sec"},
+            {"BOOTH_WORKER_URL": "https://worker.example.invalid", "CF_ACCESS_CLIENT_ID": "a\nb", "CF_ACCESS_CLIENT_SECRET": "s"},
+        ):
+            with self.subTest(bad_env=bad_env), patch("os.environ", bad_env), self.assertRaises(sources.MirrorError):
+                sources.worker_config()
 
-    def test_nested_unicode_mirror_uses_only_a_unique_handle_and_checks_content(self):
-        data = b"fixture"
-        source = sources.Source("mega://booth/123456%20-%20Model.tar.zst", digest(data), len(data))
-        output = io.StringIO()
-
-        def native(command, *args):
-            if command == "find":
-                self.assertEqual(args, ("--type=f", "--print-only-handles", "--pattern=123456*.tar.zst"))
-                return b"private native output\nH:ab_c-123\r\n"
-            if command == "get":
-                self.assertEqual(args[0], "H:ab_c-123")
-                (Path(args[1]) / "alternate spelling.tar.zst").write_bytes(data)
-            return b""
-
-        with patch.object(sources, "mega", side_effect=native), patch("sys.stdout", output):
-            with sources.Downloads(None) as downloads:
-                downloads.connected = True
-                with downloads.fetch(source) as saved:
-                    self.assertEqual(data, saved.read_bytes())
-                data = b"changed"
-                with self.assertRaisesRegex(sources.MirrorError, "SHA-256"):
-                    with downloads.fetch(source):
-                        self.fail("accepted changed data")
-        self.assertNotIn("ab_c-123", output.getvalue())
-        self.assertNotIn("private native", output.getvalue())
-
-    def test_mirror_search_fails_closed_for_ambiguous_product_and_unknown_flags(self):
-        name = "123456 - Model.tar.zst"
-        with patch.object(sources, "mega", return_value=b"H:abcd1234\nH:abcd5678\n"):
-            with self.assertRaises(sources.MirrorError):
-                sources.remote_archive(name)
-        with self.assertRaises(ValueError):
-            sources.mega("find", "--type=f", "--print-only-handles", "--pattern=*.txt")
-        with patch.object(sources, "mega", return_value=b"no result"):
-            self.assertEqual("/" + name, sources.remote_archive(name))
-
-    def test_session_commands_do_not_wait_on_the_server_output_pipe(self):
-        for command in ("login", "logout"):
-            result = subprocess.CompletedProcess([], 0)
-            with patch.object(sources.subprocess, "run", return_value=result) as run:
-                sources.mega(command)
-                self.assertEqual(subprocess.DEVNULL, run.call_args.kwargs["stdout"])
-                self.assertEqual(subprocess.STDOUT, run.call_args.kwargs["stderr"])
-                self.assertEqual(120, run.call_args.kwargs["timeout"])
-                result.returncode = 12
-                with self.assertRaises(sources.MirrorError):
-                    sources.mega(command)
-
-    def test_megacmd_progress_is_numeric_and_pinned_to_the_single_active_transfer(self):
-        size = 4 * 1024**2
-        row = b" 25.00% of      4.00 MB \r\n"
-        self.assertEqual(size // 4, sources.transferred(b"PROGRESS\r\n" + row, size))
-        self.assertEqual(size // 4, sources.transferred(b"25,00% of 4,00MB", size))
-        self.assertEqual(size // 4, sources.transferred(b"1   1.00 MB   4.00 MB   25.00%   0   0 B   0 B   0.00%", size))
-        for output in (b"no transfers", b"private filename 25.00% of 4.00 MB", row + row,
-                       b"50% of 2 MB", b"110% of 4 MB", b"2 1.00 MB 4.00 MB 25.00% 0 0 B 0 B 0.00%"):
-            self.assertIsNone(sources.transferred(output, size))
-        with self.assertRaises(ValueError):
-            sources.mega("transfers", "-c", "-a")
-
-    def test_rates_distinguish_a_slow_download_a_stall_and_unknown_counters(self):
-        output = io.StringIO()
-        with patch.object(sources.time, "monotonic", side_effect=[0, 15, 30, 45, 60]), \
-                patch("sys.stdout", output):
-            meter = sources.Transfer(6000 * 1024, 2, 3, 6000 * 1024, 18000 * 1024)
-            meter.report(1500 * 1024)
-            meter.report(2250 * 1024)
-            meter.report(2250 * 1024)
-            meter.report(None)
-        first, slow, stalled, unknown = output.getvalue().splitlines()
-        self.assertIn("BOOTH 2/3", first)
-        self.assertIn("100.0 KiB/s", first)
-        self.assertIn("ETA 00:00:45", first)
-        self.assertIn("total 41.67%", first)
-        self.assertIn("50.0 KiB/s | avg 75.0 KiB/s", slow)
-        self.assertIn("no change 15s", stalled)
-        self.assertIn("speed and ETA unknown", unknown)
-
-    def test_blocking_get_emits_progress_without_forwarding_native_text(self):
-        from threading import Event
-
-        done = Event()
-        output = io.StringIO()
-        polls = []
-
-        def native(command, *args):
-            if command == "get":
-                if not done.wait(3):
-                    raise AssertionError("progress was never sampled")
-                return b"hidden output"
-            self.assertEqual(command, "transfers")
-            polls.append(args)
-            if len(polls) == 1:
-                raise sources.MirrorError("hidden diagnostics")
-            if len(polls) == 2:
-                return b"hidden diagnostic\n 25.00% of 4.00 MB\n"
-            done.set()
-            return b""
-
-        with patch.object(sources, "mega", side_effect=native), patch.object(sources, "_INTERVAL", 0.01), \
-                patch("sys.stdout", output):
-            sources.Transfer(4 * 1024**2, 1, 1, 0, 4 * 1024**2).download("hidden path", self.root)
-        self.assertIn("25.00%", output.getvalue())
-        self.assertIn("checking size and SHA-256", output.getvalue())
-        self.assertNotIn("hidden", output.getvalue())
-
-    def test_logout_failure_cannot_hide_a_transfer_failure(self):
-        with patch.object(sources, "mega", side_effect=sources.MirrorError("logout failed")), \
-                self.assertRaisesRegex(sources.MirrorError, "transfer quota"):
-            with sources.Downloads(None) as downloads:
-                downloads.connected = True
-                raise sources.MirrorError("transfer quota")
-
-    def test_mega_secret_is_scoped_and_bad_download_is_discarded(self):
-        self.source["uri"] = "mega://booth/test.tar.gz"
+    def test_worker_direct_package_restore_and_progress_redaction(self):
+        raw_pkg = tar_bytes(self.outputs, "w")
+        pkg_sha = digest(raw_pkg)
+        self.source = dict(uri="booth:///12345%20-%20Model.tzst", sha256="b" * 64, size=100)
+        self.pkg = dict(key="outfit", members=["12345 - Model/Model.unitypackage"],
+                        sha256=pkg_sha, size=len(raw_pkg))
         self.write_source()
-        calls = []
 
-        def fake(command, *args):
-            calls.append(command)
-            if command == "get":
-                self.assertEqual(args[0], "/test.tar.gz")
-                (Path(args[1]) / "test.tar.gz").write_bytes(b"corrupt")
+        requests = []
+        output = io.StringIO()
 
-        with patch("os.environ", {"MEGA_FOLDER_LINK": "https://mega.nz/folder/" + "abc#secret"}), \
-                patch.object(sources, "mega", side_effect=fake), self.assertRaisesRegex(ValueError, "SHA-256"):
+        def fake_open(req, timeout=None):
+            requests.append(req)
+            return FakeHTTPResponse(raw_pkg, {
+                "Content-Length": str(len(raw_pkg)),
+                "X-Content-SHA256": pkg_sha,
+                "CF-Cache-Status": "HIT",
+            })
+
+        secret_url = "https://secret-worker.example.invalid"
+        env = {
+            "BOOTH_WORKER_URL": secret_url,
+            "CF_ACCESS_CLIENT_ID": "secret-id",
+            "CF_ACCESS_CLIENT_SECRET": "secret-token",
+        }
+        with patch("os.environ", env), patch("urllib.request.build_opener") as opener, patch("sys.stdout", output):
+            opener.return_value.open.side_effect = fake_open
             restore(self.root, cache=False)
-        self.assertEqual(calls, ["login", "get", "logout"])
-        self.assertFalse((self.root / ASSET).exists())
+            restore(self.root, check=True)
+
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].full_url, f"{secret_url}/sha={pkg_sha}")
+        req_headers = {k.lower(): v for k, v in requests[0].header_items()}
+        self.assertEqual(req_headers["cf-access-client-id"], "secret-id")
+        self.assertEqual(req_headers["cf-access-client-secret"], "secret-token")
+        self.assertEqual(req_headers["accept-encoding"], "identity")
+        self.assertEqual(req_headers["user-agent"], sources.WORKER_USER_AGENT)
+        self.assertIn("BOOTH 1/1", output.getvalue())
+        self.assertIn("cf-cache HIT", output.getvalue())
+        self.assertNotIn("secret", output.getvalue())
+        self.assertNotIn("Model.unitypackage", output.getvalue())
+        self.assertEqual((self.root / ASSET).read_bytes(), b"updated\n")
+
+    def test_worker_progress_does_not_reflect_private_cache_labels(self):
+        data = b"package"
+        transfer = sources.Transfer(len(data), 1, 1, 0, len(data))
+        with patch("urllib.request.build_opener") as opener, patch("sys.stdout", new_callable=io.StringIO) as log:
+            opener.return_value.open.return_value = FakeHTTPResponse(data, {"CF-Cache-Status": "private-mirror"})
+            sources.worker_get("https://worker.invalid", {}, digest(data), len(data), self.root / "pkg", transfer)
+        self.assertIn("cf-cache -", log.getvalue())
+        self.assertNotIn("private-mirror", log.getvalue().lower())
+
+    def test_single_slash_booth_uri_routes_consistently(self):
+        raw_pkg = tar_bytes(self.outputs, "w")
+        pkg_sha = digest(raw_pkg)
+        outer_tar = tar_bytes([("12345 - Model/Model.unitypackage", raw_pkg)], "w")
+        tzst_file = self.mirror / "12345 - Model.tzst"
+        tzst_file.write_bytes(b"single-slash-tzst")
+        self.source = dict(uri="booth:/" + quote(tzst_file.name),
+                           sha256=digest(b"single-slash-tzst"),
+                           size=len(b"single-slash-tzst"))
+        self.pkg = dict(key="outfit", members=["12345 - Model/Model.unitypackage"],
+                        sha256=pkg_sha, size=len(raw_pkg))
+        self.write_source()
+
+        requests = []
+
+        def fake_open(req, timeout=None):
+            requests.append(req)
+            return FakeHTTPResponse(raw_pkg, {"Content-Length": str(len(raw_pkg))})
+
+        env = {"BOOTH_WORKER_URL": "https://worker.example.invalid"}
+        with patch("os.environ", env), patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = fake_open
+            restore(self.root, cache=False)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].full_url, f"https://worker.example.invalid/sha={pkg_sha}")
+
+        (self.root / ASSET).unlink()
+        (self.root / (ASSET + ".meta")).unlink()
+        with patch.object(archives, "decompress", side_effect=lambda _: io.BytesIO(outer_tar)):
+            restore(self.root, booth=self.mirror)
+            restore(self.root, check=True)
+
+    def test_worker_local_storage_error_does_not_retry(self):
+        data = b"unitypackage-payload"
+        sha = digest(data)
+        dest = self.root / "disk-full.bin"
+        base = "https://worker.example.invalid"
+
+        class FullWriter:
+            def write(self, _chunk):
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            def close(self):
+                pass
+
+        original_open = Path.open
+
+        def fake_open(path_self, mode="r", *args, **kwargs):
+            if path_self == dest and "w" in mode:
+                return FullWriter()
+            return original_open(path_self, mode, *args, **kwargs)
+
+        with patch("urllib.request.build_opener") as opener, patch.object(Path, "open", fake_open), \
+                patch("time.sleep") as sleep:
+            opener.return_value.open.return_value = FakeHTTPResponse(data, {"Content-Length": str(len(data))})
+            with self.assertRaisesRegex(sources.MirrorError, "local storage"):
+                sources.worker_get(base, {}, sha, len(data), dest, retries=2, retry_delay=0)
+            self.assertEqual(opener.return_value.open.call_count, 1)
+            sleep.assert_not_called()
+            self.assertFalse(dest.exists())
+
+    def test_worker_attempt_deadline_bounds_trickling_response(self):
+        data = b"abcdefghij"
+        sha = digest(data)
+        dest = self.root / "trickle.bin"
+        base = "https://worker.example.invalid"
+        now = [0.0]
+        timeouts = []
+        read1_calls = []
+
+        class TricklingResponse:
+            def __init__(self):
+                self.headers = {"Content-Length": str(len(data))}
+                self._offset = 0
+
+            def settimeout(self, value):
+                timeouts.append(value)
+
+            def read(self, _size=-1):
+                raise AssertionError("Expected incremental read1")
+
+            def read1(self, _size=-1):
+                read1_calls.append(_size)
+                now[0] += 2.0
+                if self._offset >= len(data):
+                    return b""
+                chunk = data[self._offset:self._offset + 1]
+                self._offset += 1
+                return chunk
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with patch("urllib.request.build_opener") as opener, \
+                patch.object(sources.time, "monotonic", side_effect=lambda: now[0]):
+            opener.return_value.open.return_value = TricklingResponse()
+            with self.assertRaisesRegex(sources.MirrorError, "timed out"):
+                sources.worker_get(base, {}, sha, len(data), dest, retries=0,
+                                   timeout=120.0, attempt_timeout=5.0)
+        self.assertTrue(read1_calls)
+        self.assertTrue(timeouts)
+        self.assertTrue(all(t <= 5.0 for t in timeouts))
+        self.assertGreater(timeouts[0], timeouts[-1])
+        self.assertFalse(dest.exists())
+
+    def test_worker_errors_redirect_retry_and_integrity_checks(self):
+        data = b"unitypackage-payload"
+        sha = digest(data)
+        dest = self.root / "out.bin"
+        base = "https://worker.example.invalid"
+
+        # Redirect (Access login) fails closed without leaking target URL
+        with self.assertRaisesRegex(sources.MirrorError, "HTTP 302"):
+            sources.NoRedirect().http_error_302(None, None, 302, "Found", {"Location": "https://login.invalid/secret"})
+
+        # Non-retryable 401/403/404 do not retry
+        for code, pattern in ((401, "access denied"), (403, "access denied"), (404, "not found")):
+            with self.subTest(code=code), patch("urllib.request.build_opener") as opener:
+                opener.return_value.open.side_effect = urllib.error.HTTPError(
+                    f"{base}/sha={sha}", code, "err", {}, None
+                )
+                with self.assertRaisesRegex(sources.MirrorError, pattern) as caught:
+                    sources.worker_get(base, {}, sha, len(data), dest, retries=2, retry_delay=0)
+                self.assertEqual(opener.return_value.open.call_count, 1)
+                self.assertNotIn("worker.example.invalid", str(caught.exception))
+
+        # Transient 502 and truncated body retry and succeed
+        responses = [
+            urllib.error.HTTPError(f"{base}/sha={sha}", 502, "bad gw", {}, None),
+            FakeHTTPResponse(data[:5], {"Content-Length": str(len(data))}),
+            FakeHTTPResponse(data, {"Content-Length": str(len(data)), "X-Content-SHA256": sha}),
+        ]
+        with patch("urllib.request.build_opener") as opener, patch("time.sleep"):
+            opener.return_value.open.side_effect = responses
+            sources.worker_get(base, {}, sha, len(data), dest, retries=2, retry_delay=0)
+            self.assertEqual(opener.return_value.open.call_count, 3)
+            self.assertEqual(dest.read_bytes(), data)
+        dest.unlink()
+
+        # Bad Content-Encoding, Content-Length, X-Content-SHA256, and body SHA fail closed
+        for headers, body, pattern in (
+            ({"Content-Encoding": "gzip"}, data, "Content-Encoding"),
+            ({"Content-Length": "999"}, data, "Content-Length"),
+            ({"X-Content-SHA256": "0" * 64}, data, "X-Content-SHA256"),
+            ({"Content-Length": str(len(data))}, b"x" * len(data), "SHA-256"),
+        ):
+            with self.subTest(pattern=pattern), patch("urllib.request.build_opener") as opener:
+                opener.return_value.open.return_value = FakeHTTPResponse(body, headers)
+                with self.assertRaisesRegex(sources.MirrorError, pattern):
+                    sources.worker_get(base, {}, sha, len(data), dest, retries=0)
+                self.assertFalse(dest.exists())
+
+    def test_worker_fetch_sha_cache_and_corruption(self):
+        data = b"cached-package"
+        sha = digest(data)
+        cache_dir = self.root / "cache"
+        with patch("os.environ", {"BOOTH_WORKER_URL": "https://worker.example.invalid"}), \
+                patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.return_value = FakeHTTPResponse(data, {"Content-Length": str(len(data))})
+            with sources.Downloads(cache_dir) as downloads:
+                with downloads.fetch_sha(sha, len(data)) as path:
+                    self.assertEqual(path.read_bytes(), data)
+                with downloads.fetch_sha(sha, len(data)) as path:
+                    self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(opener.return_value.open.call_count, 1)
+            (cache_dir / sha).write_bytes(b"x" * len(data))
+            with sources.Downloads(cache_dir) as downloads:
+                with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                    with downloads.fetch_sha(sha, len(data)):
+                        pass
 
     def test_vendor_zip_or_direct_unitypackage_without_a_mirror(self):
         self.path.unlink()
@@ -341,12 +517,49 @@ class RestoreTests(unittest.TestCase):
         raw.parent.mkdir()
         for data in (self.vendor, self.package):
             raw.write_bytes(data)
-            with self.subTest(size=len(data)), patch.object(sources.Downloads, "fetch") as fetch:
+            with self.subTest(size=len(data)), patch.object(sources.Downloads, "fetch_sha") as fetch_sha:
                 restore(self.root, purchase_dir=self.mirror)
                 restore(self.root, check=True)
                 self.assertEqual((self.root / ASSET).read_bytes(), b"updated\n")
                 self.assertEqual((self.root / (ASSET + ".meta")).read_bytes(), META)
-                fetch.assert_not_called()
+                fetch_sha.assert_not_called()
+            (self.root / ASSET).unlink()
+            (self.root / (ASSET + ".meta")).unlink()
+
+    def test_purchase_pin_matches_original_gzip_and_zip_container(self):
+        gzip_pkg = tar_bytes(self.outputs, "w:gz")
+        raw_pkg = tar_bytes(self.outputs, "w")
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as z:
+            z.writestr("inner.unitypackage", gzip_pkg)
+        orig_zip = zbuf.getvalue()
+        self.source = dict(uri="booth:///12345%20-%20Model.tzst", sha256="c" * 64, size=100)
+        self.pkg = dict(
+            key="outfit",
+            members=["12345 - Model/inner.unitypackage"],
+            sha256=digest(raw_pkg),
+            size=len(raw_pkg),
+            purchase=dict(
+                sha256=digest(gzip_pkg),
+                size=len(gzip_pkg),
+                container=dict(
+                    members=["vendor.zip", "inner.unitypackage"],
+                    sha256=digest(orig_zip),
+                    size=len(orig_zip),
+                ),
+            ),
+        )
+        self.write_source()
+        purchase_dir = self.root / "purchases"
+        purchase_dir.mkdir()
+        for filename, content in (("orig.unitypackage", gzip_pkg), ("orig.zip", orig_zip), ("raw.unitypackage", raw_pkg)):
+            target = purchase_dir / filename
+            target.write_bytes(content)
+            with self.subTest(filename=filename), patch.object(sources.Downloads, "fetch_sha") as fetch_sha:
+                restore(self.root, purchase_dir=purchase_dir)
+                restore(self.root, check=True)
+                fetch_sha.assert_not_called()
+            target.unlink()
             (self.root / ASSET).unlink()
             (self.root / (ASSET + ".meta")).unlink()
 
@@ -389,12 +602,17 @@ class RestoreTests(unittest.TestCase):
 
     def test_legacy_outer_archive_pins_and_invalid_new_pins(self):
         for field, bad in (("size", False), ("size", -1), ("container", {"sha256": "a" * 64}),
-                           ("container", {"sha256": "bad", "size": 1})):
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                original = self.pkg[field]
+                           ("container", {"sha256": "bad", "size": 1}),
+                           ("purchase", {"sha256": "a" * 64}),
+                           ("purchase", {"sha256": "a" * 64, "size": 1, "container": {"sha256": "a" * 64, "size": 1}})):
+            with self.subTest(field=field, bad=bad), self.assertRaises(ValueError):
+                original = self.pkg.get(field)
                 self.pkg[field] = bad
                 self.write_source()
-                self.pkg[field] = original
+                if original is None:
+                    del self.pkg[field]
+                else:
+                    self.pkg[field] = original
                 lock.read_sources(self.root)
         del self.pkg["size"], self.pkg["container"]
         self.write_source()
@@ -411,7 +629,12 @@ class RestoreTests(unittest.TestCase):
             self.assertIn(lock.EDITS.as_posix(), private)
         else:
             self.assertEqual(set(lock.read_lock(PROJECT)[2]), edits)
-        self.assertTrue(all(source.uri.startswith("mega://booth/") for source in sources_by_package))
+        self.assertEqual(len(sources_by_package), 23)
+        self.assertTrue(all(source.uri.startswith("booth:///") and source.name.endswith(".tzst")
+                            for source in sources_by_package))
+        pkgs = [pkg for group in sources_by_package.values() for pkg in group]
+        self.assertEqual(len(pkgs), 33)
+        self.assertTrue(all(isinstance(pkg.size, int) and pkg.size > 0 and pkg.purchase is not None for pkg in pkgs))
         self.assertTrue(edits)
         for asset in assets.values():
             self.assertFalse(asset.path.startswith("Assets/FacialTracking/"))

@@ -1,3 +1,4 @@
+import io
 from pathlib import Path
 import tempfile
 import unittest
@@ -35,8 +36,10 @@ class PrepareTests(unittest.TestCase):
 
     def test_credentials_do_not_reach_vpm_or_console(self):
         env = {"PATH": "tools", "AVATAR_RELEASE_BINDINGS": "private", "AVATAR_COMPANION_URI": "private",
-               "AVATAR_OVERLAY_URI": "private", "MEGA_FOLDER_LINK": "private", "UNITY_PASSWORD": "private",
-               "TRITURBO_VPM_HEADER": "private"}
+               "AVATAR_OVERLAY_URI": "private", "MEGA_FOLDER_LINK": "private",
+               "BOOTH_WORKER_URL": "private", "CF_ACCESS_CLIENT_ID": "private",
+               "CF_ACCESS_CLIENT_SECRET": "private",
+               "UNITY_PASSWORD": "private", "TRITURBO_VPM_HEADER": "private"}
         with patch("os.environ", env), patch("subprocess.run") as run:
             run.return_value.returncode = 1
             run.return_value.stdout = b""
@@ -46,6 +49,17 @@ class PrepareTests(unittest.TestCase):
             self.assertNotIn("private", str(failure.exception))
             self.assertEqual(run.call_args.kwargs["env"], {"PATH": "tools"})
             self.assertTrue(run.call_args.kwargs["capture_output"])
+
+    def test_confidential_prepare_preserves_only_safe_worker_diagnostics(self):
+        env = {"BOOTH_WORKER_URL": "https://private.invalid", "CF_ACCESS_CLIENT_SECRET": "private"}
+        with patch("os.environ", env), patch.object(prepare, "prepare") as run:
+            for error, reason in ((prepare.MirrorError("BOOTH worker access denied (HTTP 403)"),
+                                   "BOOTH worker access denied (HTTP 403)"),
+                                  (ValueError("private exception text"), "ValueError")):
+                with self.subTest(error=type(error)), patch("sys.stderr", new_callable=io.StringIO) as log:
+                    run.side_effect = error
+                    self.assertEqual(prepare.main([]), 1)
+                    self.assertEqual(log.getvalue(), f"Prepare failed: {reason}\n")
 
     def test_public_snapshot_fails_closed_on_edited_tracked_input(self):
         with patch.object(prepare.verify, "check_contents", side_effect=ValueError("snapshot changed")), \

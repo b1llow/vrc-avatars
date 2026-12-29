@@ -144,9 +144,6 @@ jobs:
           python -B -m Tools.PublicProject.companion
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B -m Tools.PublicProject.companion --check
-      - name: Install pinned MEGAcmd
-        if: steps.plan.outputs.targets
-        run: ./Tools/AvatarRelease/ci_windows.ps1 mega
       - name: Verify locked VPM packages and patches
         id: packages
         if: steps.plan.outputs.targets
@@ -159,7 +156,9 @@ jobs:
         id: imports
         timeout-minutes: 60
         env:
-          MEGA_FOLDER_LINK: ${{ secrets.MEGA_FOLDER_LINK }}
+          BOOTH_WORKER_URL: ${{ secrets.BOOTH_WORKER_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: |
           python -B -m Tools.UnityPackages.restore --no-cache
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

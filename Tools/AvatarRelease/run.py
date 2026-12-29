@@ -14,7 +14,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest", type=Path, default=Path("UserSettings/AvatarReleaseBatch.json"),
                         help="Manifest path, relative to the project or absolute")
     parser.add_argument("--editor", type=Path, help="Pinned Unity executable (defaults to UNITY_EXE or Unity Hub)")
-    parser.add_argument("--booth-dir", type=Path, help="Local mirror of mega://booth/ for Prepare")
+    parser.add_argument("--booth-dir", type=Path, help="Local mirror of booth:/// for Prepare")
     parser.add_argument("--confirm-rights", action="store_true",
                         help="Confirm the SDK upload rights statement for this manifest")
     args = parser.parse_args(argv)

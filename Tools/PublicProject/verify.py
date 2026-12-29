@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from Tools.PublicProject import companion
 from Tools.UnityPackages.sources import check_hash, relative_path
@@ -32,8 +32,9 @@ PATTERNS = {
     "URL parameter": rb"[?&](?:access_token|auth|signature|token|password|secret|api_key)=[^&\s]{4,}",
     "private key": rb"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|AGE-SECRET-KEY-1[A-Z0-9]{40,}",
     "service key": rb"""\bUAM_KEY_(?:ID|SECRET)["' ]*[:=]["' ]*[a-z0-9_./+-]{12,}""",
-    "static credential": rb"(?i)(?<![a-z0-9])(?:password|api[_-]?key|client_secret|access_token)[ \"']{0,3}[:=][ \"']{0,4}[\w/+.-]{16,}",
+    "static credential": rb"(?<![a-z0-9])(?:password|api[_-]?key|client[_-]secret|access_token)[\"']?[ \t]*[:=][ \t]*[\"']?[\w/+.-]{16,}",
     "token": rb"(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|AKIA[A-Z0-9]{16}|sk-[\w-]{30,})",
+    "access token": rb"\b[0-9a-f]{32}\.access\b",
     "cloud link": rb"(?m)^[ \t]*(?:cloudProjectId|organizationId|projectName|cloudOrganizationId):[ \t]*[^\s]",
     "content pointer": rb"(?m)^version https://git-lfs\.github\.com/spec/v1",
 }
@@ -74,8 +75,10 @@ def check_file(name, data):
     if name == "Packages/unitypackage-lock.json":
         for dep in json.loads(data)["dependencies"]:
             uri = urlsplit(dep["uri"])
-            if (uri.scheme != "mega" or uri.netloc != "booth" or uri.query or uri.fragment):
+            if (uri.scheme != "booth" or uri.netloc != "" or uri.query or uri.fragment
+                    or not uri.path.startswith("/") or uri.path.startswith("//")):
                 raise ValueError("Only private mirror aliases belong in the exported package lock")
+            relative_path(unquote(uri.path[1:], errors="strict"))
     if name == SETTINGS:
         for field, expected in PROJECT_IDS.items():
             values = re.findall(rb"(?m)^[ \t]*" + field + rb":[ \t]*([^\r\n]*)\r?$", data)
