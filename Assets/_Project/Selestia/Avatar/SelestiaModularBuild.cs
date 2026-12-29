@@ -44,6 +44,7 @@ public sealed class SelestiaModularBuild : Plugin<SelestiaModularBuild>
         var root = context.AvatarRootTransform;
         var hair = root.Find(SelestiaHairSetup.Feature);
         if (!hair) return;
+        UpgradeRestoredWardrobe(context);
         // Old generated scenes serialized the flag as false. Limit the migration to our controllers.
         var rig = ModularFlightModule.FindRig(root);
         foreach (var merge in root.GetComponentsInChildren<ModularAvatarMergeAnimator>(true))
@@ -67,6 +68,33 @@ public sealed class SelestiaModularBuild : Plugin<SelestiaModularBuild>
         var installer = hair.GetComponent<ModularAvatarMenuInstaller>();
         if (installer && installer.menuToAppend) installer.menuToAppend = menu;
         if (!fancy) hair.GetComponent<ModularAvatarParameters>().parameters.RemoveAll(p => p.nameOrPrefix == SelestiaFancyHair.Color);
+    }
+
+    // The licensed templates predate Rose. Upgrade the disposable clone, not the bound authoring scene.
+    private static void UpgradeRestoredWardrobe(BuildContext context)
+    {
+        var root = context.AvatarRootTransform;
+        var hush = root.Find(SelestiaHushHair.Root);
+        if (!hush || root.Find(SelestiaNostalgicRose.MeshRoot)) return;
+        string key = SelestiaBuildMenus.GetBuildKey(context);
+        if (key == null) return;
+        var definition = SelestiaAvatars.For(key);
+        if (definition.Hairstyles.Contains(SelestiaHairstyle.Hush)) return;
+        UnityEngine.Object.DestroyImmediate(hush.gameObject);
+
+        // The fixed-stock pass has already removed the entire clothing menu.
+        string primary = definition.Outfits[0].Key;
+        if (!definition.Wears(SelestiaAccessory.NostalgicRose) || !root.Find(primary + "/衣服")) return;
+        SelestiaNostalgicRose.Install(context.AvatarRootObject, primary, definition.IncludesStock);
+        var rose = root.Find(SelestiaNostalgicRose.MeshRoot);
+        // NDMF normally unpacks the source before plugins run. Do the same for the two new prefab instances.
+        foreach (Transform child in rose)
+            PrefabUtility.UnpackPrefabInstance(child.gameObject, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+        if (!definition.Has(AvatarModules.WindowsOptimization)) return;
+        var optimizer = ModularBuildOptimization.RequireTraceAndOptimize(context.AvatarRootObject);
+        ModularBuildOptimization.AddTraceAndOptimizeExclusion(optimizer, rose.gameObject);
+        foreach (var renderer in rose.GetComponentsInChildren<Renderer>(true))
+            ModularBuildOptimization.AddTraceAndOptimizeExclusion(optimizer, renderer.gameObject);
     }
 
     private static void ResolveHair(BuildContext context)

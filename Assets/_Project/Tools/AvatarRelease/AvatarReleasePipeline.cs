@@ -27,6 +27,7 @@ public sealed class AvatarReleaseTarget
     public Action<Texture2D> ValidateThumbnail;
     public Action<AvatarReleaseAttempt> AfterVerified;
     internal AvatarReleaseBundleCache Cache;
+    internal IReadOnlyList<string> AdditionalBuildAssets;
 }
 
 [Serializable]

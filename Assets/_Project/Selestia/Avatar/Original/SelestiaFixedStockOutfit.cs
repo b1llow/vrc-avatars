@@ -18,7 +18,11 @@ public sealed class SelestiaFixedStockOutfit : Plugin<SelestiaFixedStockOutfit>
     internal const string ProfileMarker = "Selestia Windows Performance Profile";
     internal const string StockModel = "Assets/SELESTIA/FBX/SELESTIA.fbx";
     private const string StockMaterial = "Assets/SELESTIA/Materials/lilToon/Selestia_costume.mat";
-    internal static readonly HashSet<string> Controls = new() { "SELESTIA_costume", "Stocking", "Glove", "Top", "Shoes", SelestiaExpressionControls.OriginalWearAll };
+    internal static readonly HashSet<string> Controls = new()
+    {
+        "SELESTIA_costume", "Stocking", "Glove", "Top", "Shoes", SelestiaExpressionControls.OriginalWearAll,
+        SelestiaNostalgicRose.FabricParameter, SelestiaNostalgicRose.FlowerParameter
+    };
     private sealed class BuildState
     {
         internal bool fixedOutfit;
@@ -47,6 +51,8 @@ public sealed class SelestiaFixedStockOutfit : Plugin<SelestiaFixedStockOutfit>
         if (!root.Find(ProfileMarker) || SelestiaAvatars.WardrobeKey(root) != "Original") return;
         context.GetState<BuildState>().fixedOutfit = true;
         SelestiaStock.RestoreStockPaths(root.gameObject);
+        var rose = root.Find(SelestiaNostalgicRose.MeshRoot);
+        if (rose) Object.DestroyImmediate(rose.gameObject);
         var module = root.Find("Original");
         var clothingMenu = module ? module.Find("衣服") : null;
         if (clothingMenu)

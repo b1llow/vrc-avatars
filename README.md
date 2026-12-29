@@ -4,12 +4,14 @@
 
 本仓库提供九套 Selestia 与三套 Shinano 的组合定义、模块和 Windows SDK 构建检查。请先阅读所购商品的使用条款。此源码不附带模型、服装、贴图、面捕网格、原始场景、SDK 源文件或真实发布身份，未授予任何第三方素材权利。
 
-**复现限制**　购买商品后还需要同版本的授权创作输入、拟合文件和自己的蓝图绑定。它们没有公开下载地址。首次使用可以先运行下方预检，查看 23 个商品页面和缺失的输入。不要为复现本工程而在缺少其余输入时购买商品。
+此外，Selestia 的断罪水手服、Shinano 的七套单装和八套合一衣柜是未绑定的本地草稿，不在上述十二个发布目标中。完成恢复后，在 Unity 中分别使用 `Selestia/Wardrobe/Prepare Danzai Sailor Draft`、`Tools/Shinano Wardrobe/Prepare All 7 Single Outfits` 或 `Tools/Shinano Wardrobe/Prepare All-8 Wardrobe`。首次准备水手服会创建缺失的拟合预制件和控制器，不会覆盖已有拟合。构建已绑定的场景不需要先保存升级后的场景；请勿在复检用的工作目录中改写它们。
+
+**复现限制**　购买商品后还需要同版本的授权创作输入、拟合文件和自己的蓝图绑定。它们没有公开下载地址。首次使用可以先运行下方预检，查看 25 个商品页面和缺失的输入。不要为复现本工程而在缺少其余输入时购买商品。
 
 ## 先确认输入
 
 * 使用 [固定版本](ProjectSettings/ProjectVersion.txt) 的 Windows Unity、Python 3.14、Git、Windows bsdtar 和 vrc-get。先在自己的 VCC 中配置获得授权的私有 VPM 清单。不要将请求头写进仓库。
-* [原始商品锁](Packages/unitypackage-lock.json) 固定 23 个商品中的 33 个 UnityPackage（以 seekable `.tzst` 和未压缩 `.unitypackage` 为基准，同时保留原购包 `purchase` 摘要）。可直接使用匹配的原始 ZIP、RAR、原购 UnityPackage 或未压缩 UnityPackage，文件名和所在子目录不限。也支持本地 `.tzst` 资料库或 `booth-worker` 按内容 SHA-256 拉取。请自行取得匹配的商品和版本。
+* [原始商品锁](Packages/unitypackage-lock.json) 固定 25 个商品中的 44 个 UnityPackage（以 seekable `.tzst` 和未压缩 `.unitypackage` 为基准，同时保留原购包 `purchase` 摘要）。可直接使用匹配的原购 UnityPackage 或未压缩 UnityPackage；锁中另有 `purchase.container` 的包也可直接提供对应的 ZIP 或 RAR。文件名和所在子目录不限。也支持本地 `.tzst` 资料库或 `booth-worker` 按内容 SHA-256 拉取。请自行取得匹配的商品和版本。
 * [创作输入清单](Packages/authoring-inputs.json) 固定中性模板、序列化资源、VPM 补丁与种子文件和导入规则。需自行提供匹配且有权使用的 `UserSettings/authoring-inputs.tar`，或在准备命令中加上 `--licensed-project $env:LICENSED_PROJECT` 读取同一版本的授权工程。
 * [拟合覆盖包](Packages/avatar-overlay.json) 包含 84 张 PNG、2 个拟合网格及元数据。使用工具生成的未压缩 TAR，不要自行改变压缩或路径。将已授权的包放在 `UserSettings/avatar-overlay.tar`，或从已完成拟合的同版本工程运行 `python -B -m Tools.UnityPackages.overlay --from-project $env:LICENSED_PROJECT`。不能用占位网格或跳过哈希来替代缺失内容。
 * 使用独立的 `UserSettings/AvatarReleaseBindings.json`，其中 `version` 为 1，`authorId` 为自己的 VRChat 用户 ID，`blueprints` 为从全部维护键到各自已有蓝图 ID 的映射。用 `python -B -m Tools.AvatarRelease.build_tests --plan` 查看键。每个蓝图需属于同一指定账号。配置不含密码。

@@ -30,7 +30,12 @@ public static class SelestiaOutfitVariants
     internal static string Output(string key) => SelestiaAvatars.For(key).OutputDirectory;
 
     [MenuItem("Selestia/Wardrobe/Prepare All Outfit Modules")]
-    public static void PrepareAllModules()
+    public static void PrepareAllModules() => PrepareModules(SelestiaAvatars.All, includeDrafts: false);
+
+    [MenuItem("Selestia/Wardrobe/Prepare All Outfit Modules Including Drafts")]
+    public static void PrepareAllModulesIncludingDrafts() => PrepareModules(SelestiaAvatars.AllWithDrafts, includeDrafts: true);
+
+    private static void PrepareModules(IReadOnlyList<SelestiaAvatar> targets, bool includeDrafts)
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Prepare outfits in Edit Mode");
         // Batch mode starts with an empty untitled scene. The unsaved-edits guard still applies in both modes.
@@ -41,14 +46,15 @@ public static class SelestiaOutfitVariants
         string selectedPath = selected ? AnimationUtility.CalculateTransformPath(selected, null) : null;
         try
         {
-            foreach (var definition in SelestiaAvatars.All)
+            foreach (var definition in targets)
             {
                 string reason = Mismatch(definition, definition.ScenePath);
                 if (reason == null) continue;
                 Debug.Log("Recomposing " + definition.Key + " because " + reason);
                 Prepare(definition, activate: false);
             }
-            ValidateAll();
+            if (includeDrafts) ValidateAllIncludingDrafts();
+            else ValidateAll();
         }
         finally
         {
@@ -71,6 +77,14 @@ public static class SelestiaOutfitVariants
         foreach (var definition in SelestiaAvatars.All)
             Validate(definition, definition.ScenePath);
         Debug.Log("SELESTIA_AVATAR_SCENES_VALID count=" + SelestiaAvatars.All.Count);
+    }
+
+    [MenuItem("Selestia/Wardrobe/Validate All Avatar Scenes Including Drafts")]
+    public static void ValidateAllIncludingDrafts()
+    {
+        foreach (var definition in SelestiaAvatars.AllWithDrafts)
+            Validate(definition, definition.ScenePath);
+        Debug.Log("SELESTIA_AVATAR_SCENES_VALID_WITH_DRAFTS count=" + SelestiaAvatars.AllWithDrafts.Count);
     }
 
     private static void Validate(SelestiaAvatar definition, string path)
@@ -109,12 +123,18 @@ public static class SelestiaOutfitVariants
             {
                 (SelestiaFancyHair.Root, definition.Hairstyles.Contains(SelestiaHairstyle.Fancy)),
                 (SelestiaHushHair.Root, definition.Hairstyles.Contains(SelestiaHairstyle.Hush)),
+                (SelestiaNostalgicRose.MeshRoot, definition.Wears(SelestiaAccessory.NostalgicRose)),
                 (settings + SelestiaHairAccessories.Accessories, definition.Wears(SelestiaAccessory.Headwear)),
                 (settings + ModularSkinModule.MenuName, definition.Has(AvatarModules.Skins)),
                 (ModularNadeModule.ModuleName, definition.Has(AvatarModules.Nade))
             };
             foreach (var (name, expected) in features)
                 if ((root.transform.Find(name) != null) != expected) return (expected ? "missing " : "unexpected ") + name;
+            if (definition.Wears(SelestiaAccessory.NostalgicRose))
+            {
+                try { SelestiaNostalgicRose.Validate(root, definition.IncludesStock); }
+                catch (InvalidDataException ex) { return ex.Message; }
+            }
             if ((ModularFlightModule.FindRig(root.transform) != null) != definition.Has(AvatarModules.Flight))
                 return "the flight rig does not match the definition";
             if ((root.GetComponent<MAToBlendTreePro>() != null) != definition.Has(AvatarModules.WindowsOptimization))
@@ -158,10 +178,23 @@ public static class SelestiaOutfitVariants
         Prepare(SelestiaAvatars.For(key), activate: true);
     }
 
+    [MenuItem("Selestia/Wardrobe/Prepare Danzai Sailor Draft")]
+    public static void PrepareDanzaiSailorDraft() => PrepareDraft("DanzaiSailor");
+
+    public static void PrepareDraft(string key)
+    {
+        if (!SelestiaAvatars.IsDraft(key) || EditorApplication.isPlayingOrWillChangePlaymode)
+            throw new InvalidOperationException("Invalid draft avatar or editor mode");
+        RequireSavedScenes(requirePaths: false);
+        Prepare(SelestiaAvatars.For(key), activate: true);
+    }
+
     internal static void RequireSavedScenes(bool requirePaths) => ProjectPaths.RequireSavedScenes(requirePaths);
 
     private static void Prepare(SelestiaAvatar definition, bool activate)
     {
+        if (SelestiaAvatars.IsDraft(definition.Key))
+            foreach (var fit in definition.Outfits) SelestiaWardrobe.EnsureDraftFit(fit);
         ProjectPaths.EnsureFolder(definition.Folder);
         string blueprint = SelestiaAvatars.PinnedBlueprint(definition.Key);
         string working = definition.Folder + "/Staging-" + Guid.NewGuid().ToString("N") + ".unity";

@@ -62,6 +62,30 @@ internal static class SelestiaWardrobe
         return fits;
     }
 
+    // Only the explicit draft commands may create this fit. Never overwrite a hand-edited prefab or controller.
+    internal static void EnsureDraftFit(SelestiaOutfit fit)
+    {
+        if (File.Exists(fit.PrefabPath)) return;
+        string controller = fit.Folder + "/Clothing.controller";
+        if (File.Exists(controller) || File.Exists(controller + ".meta") || File.Exists(fit.PrefabPath + ".meta"))
+            throw new IOException("An incomplete fit already exists in " + fit.Folder + ". Restore it before preparing this draft.");
+        string path = AssetDatabase.GetAssetPath(ExtractDraft(fit));
+        string folder = path.Substring(0, path.LastIndexOf('/'));
+        try
+        {
+            // Moving the generated assets keeps the prefab's reference to its controller intact.
+            string error = AssetDatabase.MoveAsset(folder + "/Clothing.controller", controller);
+            if (!string.IsNullOrEmpty(error)) throw new IOException(error);
+            error = AssetDatabase.MoveAsset(path, fit.PrefabPath);
+            if (!string.IsNullOrEmpty(error))
+            {
+                AssetDatabase.DeleteAsset(controller);
+                throw new IOException(error);
+            }
+        }
+        finally { AssetDatabase.DeleteAsset(folder); }
+    }
+
     private static GameObject ExtractDraft(SelestiaOutfit fit)
     {
         // CreateFolder chooses a fresh name even when an earlier draft is still being edited.

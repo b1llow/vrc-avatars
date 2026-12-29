@@ -146,7 +146,7 @@ public static class SelestiaVariantBundle
         var environment = Hash128.Compute(string.Join("\n", modules) + "\n" + Application.unityVersion + "\n" +
             EditorUserBuildSettings.activeBuildTarget + "\n" +
             (File.Exists(settings) ? Convert.ToBase64String(File.ReadAllBytes(settings)) : "default"));
-        return Path.Combine("Library", "SelestiaVariantFaces", key, AssetDatabase.GetAssetDependencyHash(scene) + "-" +
+        return Path.Combine("Library", "SelestiaVariantFaces", key, SelestiaVariantRelease.SceneHash(key) + "-" +
             environment + "-" + guid + "-" + localId + ".sha256");
 
     }

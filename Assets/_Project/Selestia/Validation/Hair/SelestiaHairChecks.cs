@@ -46,6 +46,10 @@ public static class SelestiaHairChecks
             {
                 var source = SelestiaOutfitVariants.Avatar(scene);
                 var avatar = UnityEngine.Object.Instantiate(source, new InstantiateParameters { scene = scene });
+                // Exercise all optional combinations on the preview copy, regardless of template generation.
+                if (!avatar.transform.Find(SelestiaNostalgicRose.MeshRoot))
+                    SelestiaNostalgicRose.Install(avatar, "Original", true);
+                if (!avatar.transform.Find(SelestiaHushHair.Root)) SelestiaHushHair.Install(avatar, preview: true);
                 // Match the authoring workflow of excluding otherwise installed modules from a build.
                 if (removeFancy) avatar.transform.Find(SelestiaFancyHair.Root).gameObject.tag = "EditorOnly";
                 if (removeHush) avatar.transform.Find(SelestiaHushHair.Root).gameObject.tag = "EditorOnly";

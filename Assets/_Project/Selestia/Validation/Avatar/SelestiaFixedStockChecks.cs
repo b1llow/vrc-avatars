@@ -79,9 +79,14 @@ public static class SelestiaFixedStockChecks
             var marker = ObjectFactory.CreateGameObject(scene, HideFlags.None, SelestiaFixedStockOutfit.ProfileMarker);
             marker.transform.SetParent(marked.transform, false);
             var fixedAvatar = Compile(marked, scene);
-            var controls = SelestiaFixedStockOutfit.Controls;
             var before = baseline.GetComponent<VRCAvatarDescriptor>();
             var after = fixedAvatar.GetComponent<VRCAvatarDescriptor>();
+            var controls = SelestiaFixedStockOutfit.Controls.ToHashSet();
+            // MA gives the local petal effect controls internal names during the build.
+            var rose = ModularMenuBuilder.AllControls(before.expressionsMenu).Select(entry => entry.Control)
+                .Single(control => control.name == SelestiaNostalgicRose.Menu).subMenu;
+            controls.UnionWith(ModularMenuBuilder.AllControls(rose).Select(entry => entry.Control.parameter?.name)
+                .Where(name => !string.IsNullOrEmpty(name)));
             if (!before.expressionsMenu.controls.Any(c => c.name == "衣服") || after.expressionsMenu.controls.Any(c => c.name == "衣服") ||
                 controls.Any(n => before.expressionParameters.FindParameter(n) == null || after.expressionParameters.FindParameter(n) != null))
                 throw new InvalidOperationException("Only the performance profile should replace the stock clothing controls with a fixed outfit.");
@@ -97,7 +102,8 @@ public static class SelestiaFixedStockChecks
             var fx = (AnimatorController)after.baseAnimationLayers.Single(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
             if (fx.layers.Any(l => controls.Contains(l.name)) || fx.parameters.Any(p => controls.Contains(p.name)))
                 throw new InvalidOperationException("Stock clothing FX switches survived the performance build.");
-            var stock = SelestiaStock.StockGarments(baseline.transform).ToDictionary(t => t.name, t => t.gameObject.activeSelf);
+            // The normal build's Rose switch hides stock underwear. Fixed clothing preserves the authored outfit.
+            var stock = SelestiaStock.StockGarments(source.transform).ToDictionary(t => t.name, t => t.gameObject.activeSelf);
             var garments = SelestiaStock.StockGarments(fixedAvatar.transform);
             if (stock.Count != 6 || garments.Length != stock.Count || garments.Any(t => !stock.TryGetValue(t.name, out var active) ||
                 t.gameObject.activeSelf != active || !t.GetComponent<SkinnedMeshRenderer>().enabled))

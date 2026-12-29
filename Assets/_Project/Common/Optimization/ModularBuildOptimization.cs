@@ -126,6 +126,13 @@ internal static class ModularBuildOptimization
         aao.ApplyModifiedPropertiesWithoutUndo();
     }
 
+    internal static void SetOptimizePhysBone(Component optimizer, bool optimize)
+    {
+        using var aao = new SerializedObject(optimizer);
+        aao.FindProperty("optimizePhysBone").boolValue = optimize;
+        aao.ApplyModifiedPropertiesWithoutUndo();
+    }
+
     // Appends one object to AAO's exclusions unless it is already listed. Returns whether it was added.
     internal static bool AddTraceAndOptimizeExclusion(Component optimizer, GameObject excluded)
     {

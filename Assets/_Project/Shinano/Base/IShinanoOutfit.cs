@@ -11,8 +11,12 @@ internal interface IShinanoOutfit
     string RootName { get; }
     bool InstallOutfit(ShinanoOutfitContext context);
     bool UpgradeOutfit(ShinanoOutfitContext context);
+    void ApplySceneFit(ShinanoOutfitContext context);
     void ValidateOutfit(ShinanoOutfitContext context);
     Transform PartControls(ShinanoOutfitContext context);
+    List<ModularPaletteBuilder.PaletteSlot> WardrobePaletteSlots(Transform outfit, int maxColors);
+    (GameObject[] Outer, GameObject[] Top, GameObject[] Bottom, GameObject[] Shoes, GameObject[] Accessories)
+        WardrobeCategories(Transform outfit);
 }
 
 internal sealed class ShinanoOutfitContext

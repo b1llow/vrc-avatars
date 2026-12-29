@@ -79,8 +79,9 @@ public static class ShinanoHair
     {
         if (avatar.transform.Find(Menu))
         {
+            bool synced = SyncStyles(avatar, styles, initial, includeGhosts);
             Validate(avatar, styles, initial, includeGhosts);
-            return false;
+            return synced;
         }
         var stock = StockHair(avatar);
         var armature = ModularRigUtility.Armature(avatar);
@@ -149,24 +150,29 @@ public static class ShinanoHair
     private static AnimatorController BuildController(GameObject avatar, SkinnedMeshRenderer[] stock,
         Dictionary<Style, GameObject> roots, IReadOnlyList<Style> styles, Style initial, string path)
     {
-        var controller = AnimatorController.CreateAnimatorControllerAtPath(path);
+        const string layer = "Shinano Hair Styles";
+        var controller = path == null ? new AnimatorController { name = layer } : AnimatorController.CreateAnimatorControllerAtPath(path);
         controller.AddParameter(new AnimatorControllerParameter
         {
             name = Parameter, type = AnimatorControllerParameterType.Int, defaultInt = (int)initial
         });
-        var machine = AnimatorBuildUtility.UseBaseLayer(controller, "Shinano Hair Styles");
+        var machine = path == null ? AnimatorBuildUtility.AddLayer(controller, layer) : AnimatorBuildUtility.UseBaseLayer(controller, layer);
         foreach (var style in styles)
         {
-            var clip = AnimatorBuildUtility.AddClip(controller, Labels[(int)style]);
+            string label = Labels[(int)style];
+            var clip = path == null ? new AnimationClip { name = label } : AnimatorBuildUtility.AddClip(controller, label);
             AnimatorBuildUtility.AddRendererVisibility(clip, avatar.transform, stock, style == Style.Stock);
             foreach (var entry in roots)
                 AnimatorBuildUtility.AddModuleVisibility(clip, avatar.transform, entry.Value, style == entry.Key);
-            var state = AnimatorBuildUtility.AddState(machine, Labels[(int)style], clip);
+            var state = AnimatorBuildUtility.AddState(machine, label, clip);
             if (style == initial) machine.defaultState = state;
             AnimatorBuildUtility.When(machine.AddAnyStateTransition(state), AnimatorConditionMode.Equals, (int)style, Parameter);
         }
-        EditorUtility.SetDirty(controller);
-        AssetDatabase.SaveAssetIfDirty(controller);
+        if (path != null)
+        {
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssetIfDirty(controller);
+        }
         return controller;
     }
 
@@ -360,6 +366,126 @@ public static class ShinanoHair
         }
         if (AssetDatabase.LoadAllAssetsAtPath(PaletteControllerPath).OfType<AnimationClip>().Any())
             throw new InvalidDataException("Unused palette clips remain in " + PaletteControllerPath);
+    }
+
+    // NDMF has unpacked the source prefabs. Keep only the declared bindings and let MA merge a temporary
+    // controller, preserving the published style values (in particular Fancy = 3).
+    internal static void UpgradeTemplateClone(GameObject avatar, IReadOnlyList<Style> styles, Style initial)
+    {
+        var hairMenu = avatar.transform.Find(Menu);
+        if (!hairMenu || !avatar.transform.Find(PaletteModule) || !hairMenu.Find(Labels[(int)Style.Hush])) return;
+        var merge = hairMenu.GetComponent<ModularAvatarMergeAnimator>();
+        if (!merge) throw new InvalidDataException("Missing Shinano hair selector on the Danzai build clone.");
+        RemoveUnselected(avatar, hairMenu, styles);
+        var roots = new Dictionary<Style, GameObject>();
+        foreach (var style in styles.Where(style => style != Style.Stock))
+        {
+            string name = style == Style.Pop ? "SHINANO_HAIR" : Labels[(int)style];
+            var root = avatar.transform.Find(name);
+            if (!root) throw new InvalidDataException("Missing Shinano hair on the Danzai build clone: " + name);
+            roots.Add(style, root.gameObject);
+        }
+        merge.animator = BuildController(avatar, StockHair(avatar), roots, styles, initial, null);
+    }
+
+    private static bool RemoveUnselected(GameObject avatar, Transform hairMenu, IReadOnlyList<Style> styles)
+    {
+        var paletteModule = avatar.transform.Find(PaletteModule);
+        var parameters = paletteModule ? paletteModule.GetComponent<ModularAvatarParameters>() : null;
+        bool changed = false;
+
+        foreach (Style style in Enum.GetValues(typeof(Style)))
+        {
+            if (styles.Contains(style)) continue;
+            if (style == Style.Pop)
+            {
+                var pop = avatar.transform.Cast<Transform>().SingleOrDefault(child =>
+                    PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(child.gameObject) == PrefabPath);
+                if (pop)
+                {
+                    Object.DestroyImmediate(pop.gameObject);
+                    changed = true;
+                }
+            }
+            else if (style != Style.Stock)
+            {
+                var extra = avatar.transform.Find(Labels[(int)style]);
+                if (extra)
+                {
+                    Object.DestroyImmediate(extra.gameObject);
+                    changed = true;
+                }
+            }
+            var submenu = hairMenu.Find(Labels[(int)style]);
+            if (submenu)
+            {
+                Object.DestroyImmediate(submenu.gameObject);
+                changed = true;
+            }
+            if (parameters)
+            {
+                int removed = parameters.parameters.RemoveAll(p => p.nameOrPrefix == ColorParameters[(int)style]);
+                if (removed > 0)
+                {
+                    ModularRigUtility.RecordPrefabModification(parameters);
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    internal static bool SyncStyles(GameObject avatar, IReadOnlyList<Style> styles, Style initial, bool includeGhosts)
+    {
+        var hairMenu = avatar.transform.Find(Menu);
+        if (!hairMenu) return false;
+        bool changed = RemoveUnselected(avatar, hairMenu, styles);
+        var stock = StockHair(avatar);
+        foreach (var renderer in stock)
+        {
+            if (renderer.enabled == (initial == Style.Stock)) continue;
+            renderer.enabled = initial == Style.Stock;
+            ModularRigUtility.RecordPrefabModification(renderer);
+            changed = true;
+        }
+        var roots = new Dictionary<Style, GameObject>();
+        foreach (var style in styles.Where(style => style != Style.Stock))
+        {
+            var found = style == Style.Pop
+                ? avatar.transform.Cast<Transform>().SingleOrDefault(child =>
+                    PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(child.gameObject) == PrefabPath)
+                : avatar.transform.Find(Labels[(int)style]);
+            if (!found) continue;
+            roots.Add(style, found.gameObject);
+            if (found.gameObject.activeSelf != (style == initial))
+            {
+                found.gameObject.SetActive(style == initial);
+                ModularRigUtility.RecordPrefabModification(found.gameObject);
+                changed = true;
+            }
+            if (style == Style.Pop)
+            {
+                foreach (string part in new[] { GhostRenderer, GhostStrands })
+                    changed |= ModularRigUtility.SetStockPartExcluded(found.gameObject, part, !includeGhosts);
+            }
+        }
+
+        string controllerPath = StyleController(styles, initial);
+        var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath);
+        if (!controller && roots.Count == styles.Count(style => style != Style.Stock))
+        {
+            controller = BuildController(avatar, stock, roots, styles, initial, controllerPath);
+            changed = true;
+        }
+        var merge = hairMenu.GetComponent<ModularAvatarMergeAnimator>();
+        if (merge && controller && merge.animator != controller)
+        {
+            merge.animator = controller;
+            ModularRigUtility.RecordPrefabModification(merge);
+            changed = true;
+        }
+        return changed;
     }
 
     // Converts the palettes of an existing avatar to Material Setter rules on their menu items, in place.

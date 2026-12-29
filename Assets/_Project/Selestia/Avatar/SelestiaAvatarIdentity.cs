@@ -10,7 +10,7 @@ internal static partial class SelestiaAvatars
 {
     internal static string WardrobeKey(Transform root)
     {
-        var matches = All.Where(definition => definition.MatchesWardrobe(root)).ToArray();
+        var matches = AllWithDrafts.Where(definition => definition.MatchesWardrobe(root)).ToArray();
         if (matches.Length == 1) return matches[0].Key;
         if (matches.Length == 0 || !root.TryGetComponent<VRCAvatarDescriptor>(out var descriptor)) return null;
         // Multiple avatars may share the same garments. Only use an unambiguous authoring or release identity.
@@ -23,7 +23,7 @@ internal static partial class SelestiaAvatars
         return matches.SingleOrDefault(item => PinnedBlueprint(item.Key) == manager.blueprintId)?.Key;
     }
 
-    internal static string PinnedBlueprint(string key) => AvatarReleaseBindings.Blueprint(key);
+    internal static string PinnedBlueprint(string key) => IsDraft(key) ? "" : AvatarReleaseBindings.Blueprint(key);
 
     internal static bool TryGetKey(GameObject avatar, out string key)
     {

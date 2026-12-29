@@ -53,9 +53,12 @@ public static class SelestiaShadowLilyOptimization
             SelestiaHairAccessories.HaloObject, SelestiaFancyHair.Root, SelestiaHushHair.Root, ModularFlightBroom.AnchorName, ModularFlightBroom.BroomName
         };
         var hush = avatar.transform.Find(SelestiaHushHair.Root);
+        var rose = avatar.transform.Find(SelestiaNostalgicRose.MeshRoot);
         var preserve = SelestiaHairSetup.GetHairRenderers(avatar).Select(renderer => renderer.gameObject)
             .Concat((hush ? hush.GetComponentsInChildren<SkinnedMeshRenderer>(true) : Array.Empty<SkinnedMeshRenderer>())
                 .Select(renderer => renderer.gameObject))
+            .Concat(rose ? rose.GetComponentsInChildren<Renderer>(true).Select(renderer => renderer.gameObject)
+                .Append(rose.gameObject) : Enumerable.Empty<GameObject>())
             .Concat(outfitRoots.SelectMany(outfit => outfit.GetComponentsInChildren<Renderer>(true))
                 .Select(renderer => renderer.gameObject))
             .Concat(outfitRoots.Select(outfit => outfit.gameObject))
@@ -79,9 +82,9 @@ public sealed class SelestiaUnboundLocalTest : IVRCSDKBuildRequestedCallback
         Sources.Clear();
         if (type != VRCSDKRequestedBuildType.Avatar || VRC_SdkBuilder.ActiveBuildType != VRC_SdkBuilder.BuildType.Test)
             return true;
-        foreach (var key in SelestiaOutfitVariants.Names.Keys.Where(key => key != "Original"))
+        foreach (var key in SelestiaAvatars.AllWithDrafts.Select(d => d.Key).Where(key => key != "Original"))
         {
-            var scene = SceneManager.GetSceneByPath(SelestiaOutfitVariants.ScenePath(key));
+            var scene = SceneManager.GetSceneByPath(SelestiaAvatars.For(key).ScenePath);
             if (!scene.IsValid() || !scene.isLoaded) continue;
             var avatars = scene.GetRootGameObjects().Where(root => root.TryGetComponent<VRCAvatarDescriptor>(out _)).ToArray();
             if (avatars.Length == 1 && avatars[0].TryGetComponent<PipelineManager>(out var source) &&

@@ -20,7 +20,8 @@ internal enum SelestiaHairstyle
 
 internal enum SelestiaAccessory
 {
-    Headwear
+    Headwear,
+    NostalgicRose
 }
 
 // Each definition selects a reusable base and one or more fitted garments independently of the scene key.
@@ -67,13 +68,21 @@ internal static partial class SelestiaAvatars
     private const AvatarModules WithNade = Tracked | AvatarModules.Nade;
 
     private static readonly SelestiaHairstyle[] StandardHair =
-        { SelestiaHairstyle.Stock, SelestiaHairstyle.Fancy, SelestiaHairstyle.Hush };
+        { SelestiaHairstyle.Stock, SelestiaHairstyle.Fancy };
 
     // Each composition lives beside its scene. Keep the inspection order explicit.
     internal static readonly IReadOnlyList<SelestiaAvatar> All = new[]
     {
         Original, Chromium, ShadowLily, LilithVice, DropDead, SuccubusSister, NocturneClassmate, GeneiWaso, VelvetCurse
     };
+
+    // Unbound local drafts not yet listed in Tools/AvatarRelease/selestia.json.
+    internal static readonly IReadOnlyList<SelestiaAvatar> Drafts = new[]
+    {
+        DanzaiSailor
+    };
+
+    internal static readonly IReadOnlyList<SelestiaAvatar> AllWithDrafts = All.Concat(Drafts).ToArray();
 
     static SelestiaAvatars()
     {
@@ -82,7 +91,9 @@ internal static partial class SelestiaAvatars
             throw new InvalidDataException("The avatar definitions and maintained release names must match.");
     }
 
-    internal static SelestiaAvatar For(string key) => All.Single(item => item.Key == key);
+    internal static bool IsDraft(string key) => Drafts.Any(item => item.Key == key);
+
+    internal static SelestiaAvatar For(string key) => AllWithDrafts.Single(item => item.Key == key);
 
     internal static void InstallWearables(SelestiaAvatar definition, GameObject avatar)
     {
@@ -191,6 +202,8 @@ internal static partial class SelestiaAvatars
         else if (definition.Outfits.Count > 1) SelestiaOriginalFit.ShareStockFits(avatar, definition.Menus);
         InstallWearables(definition, avatar);
         foreach (var fit in definition.Outfits) fit.Fit(avatar);
+        if (definition.Wears(SelestiaAccessory.NostalgicRose))
+            SelestiaNostalgicRose.Install(avatar, definition.Outfits[0].Key, definition.IncludesStock);
         if (definition.Has(AvatarModules.FaceTracking)) SelestiaFaceTracking.InstallOn(avatar, key);
         EnsureModules(definition, avatar);
         if (definition.Has(AvatarModules.WindowsOptimization))
